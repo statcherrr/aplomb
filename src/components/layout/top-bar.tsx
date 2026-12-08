@@ -1,64 +1,54 @@
 import * as React from "react"
-
-const accountItems = [
-  { label: "Main account", href: "/" },
-]
-
-const userMenuItems = [
-  { label: "Settings", href: "/settings" },
-  { label: "Sign out", href: "/settings" },
-]
+import Link from "next/link"
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu"
 
 export function TopBar() {
   return (
     <header className="hidden md:flex items-center justify-between border-b border-border bg-surface h-14 px-6">
       <h1 className="text-xl font-semibold text-text">Aplomb</h1>
       <div className="flex items-center gap-4">
-        <div>
-          <button
-            className="rounded-md px-3 py-2 text-xs font-medium text-muted hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
-            aria-haspopup="true"
-            aria-label="Account"
-          >
-            Account
-          </button>
-          <div
-            className="absolute right-0 mt-2 w-32 bg-surface rounded-md shadow-md p-1 origin-top-right transition-opacity duration-200 aria-hidden"
-          >
-            {accountItems.map((item) => (
-              <a
-                key={item.href}
-                href={item.href}
-                className="rounded-md px-2 py-1 text-sm text-text hover:bg-surface-2 block"
-              >
-                {item.label}
-              </a>
-            ))}
-          </div>
-        </div>
+        {/* Account switcher */}
+        <DropdownMenu>
+          <DropdownMenuTrigger className="flex items-center gap-1 rounded-md px-3 py-2 text-xs font-medium text-muted hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong">
+            Main account
+            <svg
+              className="h-3 w-3"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={2}
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M19 9l-7 7-7-7"
+              />
+            </svg>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem>Main account</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
-        <div>
-          <button
-            className="rounded-md px-3 py-2 text-xs font-medium text-muted hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
-            aria-haspopup="true"
-            aria-label="Profile"
-          >
-            Profile
-          </button>
-          <div
-            className="absolute right-0 mt-2 w-32 bg-surface rounded-md shadow-md p-1 origin-top-right transition-opacity duration-200 aria-hidden"
-          >
-            {userMenuItems.map((item, index) => (
-              <a
-                key={index}
-                href={item.href}
-                className="rounded-md px-2 py-1 text-sm text-text hover:bg-surface-2 block"
-              >
-                {item.label}
-              </a>
-            ))}
-          </div>
-        </div>
+        {/* User menu */}
+        <DropdownMenu>
+          <DropdownMenuTrigger className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-2 text-xs font-medium text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong">
+            U
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem>
+              <Link href="/settings">Settings</Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem>
+              <Link href="/settings">Sign out</Link>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </header>
   )

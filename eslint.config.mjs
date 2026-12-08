@@ -1,31 +1,35 @@
-import tseslint from "@typescript-eslint/eslint-plugin";
-import tsParser from "@typescript-eslint/parser";
+import * as tsParser from "@typescript-eslint/parser"
+import coreWebVitals from "eslint-config-next/core-web-vitals"
+import typescriptConfig from "eslint-config-next/typescript"
 
-export default [
+const config = [
+  ...coreWebVitals.map((c) => {
+    if (c.languageOptions && c.languageOptions.parser) {
+      return {
+        ...c,
+        languageOptions: {
+          ...c.languageOptions,
+          parser: tsParser,
+        },
+      }
+    }
+    return c
+  }),
+  ...typescriptConfig.map((c) => {
+    if (c.languageOptions && c.languageOptions.parser) {
+      return {
+        ...c,
+        languageOptions: {
+          ...c.languageOptions,
+          parser: tsParser,
+        },
+      }
+    }
+    return c
+  }),
   {
-    files: ["**/*.{js,jsx,ts,tsx}"],
-    languageOptions: {
-      parser: tsParser,
-      parserOptions: {
-        ecmaVersion: 2022,
-        sourceType: "module",
-      },
-    },
-    plugins: {
-      "@typescript-eslint": tseslint,
-    },
-    rules: {
-      "no-unused-vars": "warn",
-      "react/react-hooks/rules-of-hooks": "error",
-      "react/react-hooks/exhaustive-deps": "warn",
-    },
+    ignores: [".next/**", "node_modules/**", "dist/**"],
   },
-  {
-    files: ["**/*.test.{js,jsx,ts,tsx}"],
-    languageOptions: {
-      globals: {
-        expect: "readonly",
-      },
-    },
-  },
-];
+]
+
+export default config
