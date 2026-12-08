@@ -2,18 +2,20 @@
 
 import * as React from "react"
 import { VixenIcon } from "./vixen-icon"
+import { useMediaQuery } from "../../lib/use-media-query"
+import { XIcon } from "lucide-react"
 import {
   Sheet,
   SheetTrigger,
   SheetContent,
   SheetHeader,
   SheetTitle,
-  SheetClose,
 } from "@/components/ui/sheet"
 
 export function Vixen() {
   const [open, setOpen] = React.useState(false)
   const triggerRef = React.useRef<HTMLButtonElement>(null)
+  const side = useMediaQuery(768)
 
   React.useEffect(() => {
     if (!open) {
@@ -39,17 +41,18 @@ export function Vixen() {
           <VixenIcon />
         </SheetTrigger>
         <SheetContent
-          side="right"
-          className="w-[400px] sm:max-w-[400px] max-h-[85vh] rounded-t-lg md:rounded-none"
+          side={side}
+          className="w-full sm:w-[400px] max-w-[400px] h-dvh border-l border-border rounded-t-xl bg-surface"
+          showCloseButton={false}
         >
-          <SheetHeader className="flex-row items-center justify-between">
+          <SheetHeader className="flex-row items-center justify-between p-4 pt-4 pb-2">
             <div className="flex items-center gap-2">
               <VixenIcon className="h-5 w-5" />
-              <SheetTitle>Vixen</SheetTitle>
+              <SheetTitle className="text-text text-base font-medium"><XIcon className="h-4 w-4" /> Vixen</SheetTitle>
             </div>
-            <SheetClose className="p-1 rounded hover:bg-surface-2" />
+            <button className="p-1 rounded absolute top-4 right-4 w-8 h-8 flex items-center justify-center text-muted hover:text-text" aria-label="Close" onClick={() => setOpen(false)}><XIcon /></button>
           </SheetHeader>
-          <div className="mt-2 text-muted">
+          <div className="flex-1 p-4 text-sm text-muted">
             No messages yet.
           </div>
         </SheetContent>

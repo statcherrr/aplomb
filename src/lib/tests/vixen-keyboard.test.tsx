@@ -31,4 +31,13 @@ describe("Vixen drawer opens and closes by keyboard (Esc), focus returns to the 
     // Button should have focus
     expect(document.activeElement).toBe(button)
   })
+
+  it("has exactly one close button labeled 'Close'", async () => {
+    render(<Vixen />)
+    const button = screen.getByRole("button", { name: /open vixen/i })
+    fireEvent.click(button)
+    const closeButton = screen.getByRole("button", { name: /Close/ })
+    const closeButtons = screen.getAllByRole("button", { name: /Close/ })
+    expect(closeButtons.length).toBe(1)
+  })
 })
