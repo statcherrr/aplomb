@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { signOutAction } from "@/lib/auth/form-actions"
 
 export function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
@@ -14,9 +15,11 @@ export function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange:
           <a href="/settings" className="rounded-md px-3 py-2 text-sm font-medium text-text hover:bg-surface-2">
             Settings
           </a>
-          <button className="rounded-md px-3 py-2 text-sm font-medium text-muted hover:bg-surface-2 text-left">
-            Sign out
-          </button>
+          <form action={signOutAction}>
+            <button type="submit" className="w-full rounded-md px-3 py-2 text-sm font-medium text-muted hover:bg-surface-2 text-left">
+              Sign out
+            </button>
+          </form>
         </nav>
       </div>
     </div>

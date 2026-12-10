@@ -6,6 +6,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu"
+import { signOutAction } from "@/lib/auth/form-actions"
 
 export function TopBar() {
   return (
@@ -44,8 +45,12 @@ export function TopBar() {
             <DropdownMenuItem>
               <Link href="/settings">Settings</Link>
             </DropdownMenuItem>
-            <DropdownMenuItem>
-              <Link href="/settings">Sign out</Link>
+            <DropdownMenuItem closeOnClick={false}>
+              <form action={signOutAction} className="w-full">
+                <button type="submit" className="w-full text-left">
+                  Sign out
+                </button>
+              </form>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
