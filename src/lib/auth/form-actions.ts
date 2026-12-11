@@ -1,7 +1,7 @@
 "use server"
 
 import { createClient } from "@/lib/supabase/server"
-import { emailPasswordSchema, fieldErrors, type ActionState } from "@/lib/auth/validation"
+import { emailPasswordSchema, fieldErrors, SIGNUP_GENERIC_ERROR, type ActionState } from "@/lib/auth/validation"
 import { sanitizeReturnPath } from "@/lib/return-path-sanitizer"
 import { redirect } from "next/navigation"
 
@@ -23,21 +23,28 @@ function validate(formData: FormData): { email: string; password: string } | { e
 
 export async function signUpAction(_state: ActionState | null, formData: FormData): Promise<ActionState> {
   const result = validate(formData)
-  const neutral: ActionState = { success: false, error: "Check your email", fieldErrors: {} }
   if ("errors" in result) {
     return { success: false, error: "Check your email", fieldErrors: result.errors }
   }
   const supabase = await createClient()
-  // Behavior while email confirmation is off in dev: signUp creates the
-  // account (and profile/settings via the DB trigger) and returns a session,
-  // so we can redirect straight to the safe return path. If confirmation is
-  // later turned on, signUp returns no session; we still redirect to
-  // /login?notice=check-email without revealing whether the account existed.
-  const { data, error } = await supabase.auth.signUp({ email: result.email, password: result.password })
-  if (error) return neutral
-  if (!data.session) {
-    redirect("/login?notice=check-email")
+  // Stay on /signup (no redirect to /login) when:
+  //  - signUp errors (e.g. email already registered), or
+  //  - signUp returns no session (the neutral "Check your email" path while
+  //    email confirmation is off).
+  // NOTE: this leaks account existence while confirmation is off and must be
+  // revisited when confirmation is turned on. When confirmation is on, Supabase
+  // returns a generic fake-success for existing emails, so this path should
+  // become the neutral check-email message again.
+  const signupFailed: ActionState = {
+    success: false,
+    error: SIGNUP_GENERIC_ERROR,
+    fieldErrors: {},
+    errorLink: { href: "/login", label: "sign in" },
   }
+  const { data, error } = await supabase.auth.signUp({ email: result.email, password: result.password })
+  if (error) return signupFailed
+  if (!data.session) return signupFailed
+  // Confirmation off in dev: account created with a session -> proceed.
   redirect(getRedirect(formData))
 }
 

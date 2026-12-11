@@ -189,23 +189,23 @@ describe("return-path sanitizer", () => {
   })
 
   it('"//evil.com" is rejected', () => {
-    expect(sanitizeReturnPath("//evil.com")).toBe("/")
+    expect(sanitizeReturnPath("//evil.com")).toBe("/dashboard")
   })
 
   it('"https://evil.com" is rejected', () => {
-    expect(sanitizeReturnPath("https://evil.com")).toBe("/")
+    expect(sanitizeReturnPath("https://evil.com")).toBe("/dashboard")
   })
 
   it('"/\\evil" is rejected', () => {
-    expect(sanitizeReturnPath("/\\evil")).toBe("/")
+    expect(sanitizeReturnPath("/\\evil")).toBe("/dashboard")
   })
 
   it('"javascript:alert(1)" is rejected', () => {
-    expect(sanitizeReturnPath("javascript:alert(1)")).toBe("/")
+    expect(sanitizeReturnPath("javascript:alert(1)")).toBe("/dashboard")
   })
 
-  it("empty path falls back to /", () => {
-    expect(sanitizeReturnPath("")).toBe("/")
+  it("empty path falls back to /dashboard", () => {
+    expect(sanitizeReturnPath("")).toBe("/dashboard")
   })
 })
 

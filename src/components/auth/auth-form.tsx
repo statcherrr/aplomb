@@ -116,6 +116,14 @@ export function AuthForm({
             {errorMessage ? (
               <p role="alert" className="text-sm text-text">
                 {errorMessage}
+                {state?.errorLink ? (
+                  <>
+                    {" "}
+                    <a href={state.errorLink.href} className="text-text underline underline-offset-4">
+                      {state.errorLink.label}
+                    </a>
+                  </>
+                ) : null}
               </p>
             ) : null}
 

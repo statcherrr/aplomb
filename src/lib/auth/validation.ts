@@ -91,7 +91,19 @@ export type ActionState = {
   success: boolean
   error: string | null
   fieldErrors: Record<string, string>
+  /** When set, AuthForm renders this link inside the role="alert" error. */
+  errorLink?: { href: string; label: string }
 }
+
+/**
+ * Signup failure shown on /signup (also returned, not redirected, when
+ * signUp indicates the email is already registered or returns no session
+ * while email confirmation is off). NOTE: this leaks account existence
+ * while confirmation is off and must be revisited when confirmation is
+ * turned on.
+ */
+export const SIGNUP_GENERIC_ERROR =
+  "We couldn't create an account with those details. If you already have one, sign in." 
 
 export function firstFieldError(
   error: z.ZodError,
