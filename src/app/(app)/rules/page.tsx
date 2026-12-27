@@ -16,6 +16,8 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetClose } from "@/components/ui/sheet"
 import { describeRule } from "@/lib/rules/describe"
 import { addRuleAction, replaceRuleAction, removeRuleAction } from "@/lib/rules/actions"
+import { mapZodIssuesToFieldErrors } from "@/lib/rules/errors"
+import { ruleParametersSchema } from "@/lib/rules/schema"
 import { createClient } from "@/lib/supabase/client"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import type { RuleType } from "@/lib/rules/schema"
@@ -43,12 +45,32 @@ type Profile = {
   timezone: string
 }
 
+const STARTER_DESCRIPTIONS: Partial<Record<RuleType, string>> = {
+  max_position_size: "A cap on position size per trade.",
+  daily_loss_limit: "A cap on the loss you accept in one trading day.",
+  max_trades_per_day: "A cap on the number of trades in one day.",
+  stop_required: "Every trade has a stop set.",
+}
+
 const STARTER_TYPES: Array<{ type: RuleType; label: string }> = [
   { type: "max_position_size", label: "Max position size" },
   { type: "daily_loss_limit", label: "Daily loss limit" },
   { type: "max_trades_per_day", label: "Max trades per day" },
   { type: "stop_required", label: "Stop required" },
 ]
+
+function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null
+  return (
+    <p
+      id={id}
+      role="alert"
+      className="text-text text-sm border-l-2 border-border-strong bg-surface-2 px-3 py-2"
+    >
+      Error: {message}
+    </p>
+  )
+}
 
 const ALL_RULE_TYPES: Array<{ value: RuleType; label: string }> = [
   { value: "max_position_size", label: "Max position size" },
@@ -78,14 +100,19 @@ export default function RulesPage() {
   // Sheet state
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editingRuleKey, setEditingRuleKey] = useState<string | null>(null)
+  const [editingRuleVersion, setEditingRuleVersion] = useState<number | null>(null)
+  const [editingRuleActive, setEditingRuleActive] = useState<boolean>(true)
   const [sheetType, setSheetType] = useState<RuleType>("max_position_size")
   const [sheetParams, setSheetParams] = useState<Record<string, unknown>>({})
   const [sheetFieldErrors, setSheetFieldErrors] = useState<Record<string, string>>({})
+  const [sheetFormError, setSheetFormError] = useState<string | null>(null)
 
   // History toggle
   const [historyOpen, setHistoryOpen] = useState<Record<string, boolean>>({})
   const [removeDialogOpen, setRemoveDialogOpen] = useState(false)
   const [ruleToRemove, setRuleToRemove] = useState<RuleRow | null>(null)
+  const [removingRuleVersion, setRemovingRuleVersion] = useState<number | null>(null)
+  const [reloadNeeded, setReloadNeeded] = useState(false)
   const removeButtonRef = useRef<HTMLButtonElement | null>(null)
 
   const selectedAccountId = rawAccountId || (accounts.length > 0 ? accounts[0].id : undefined)
@@ -119,6 +146,7 @@ export default function RulesPage() {
 
   const loadData = useCallback(async () => {
     setError(null)
+    setReloadNeeded(false)
     try {
       const supabase = createClient()
       const { data: userData } = await supabase.auth.getUser()
@@ -175,63 +203,102 @@ export default function RulesPage() {
     if (val) router.push(`?account=${val}`)
   }
 
+  const defaultParamsForType = (type: RuleType): Record<string, unknown> => {
+    if (type === "max_position_size") return { unit: "contracts" }
+    if (type === "max_risk_per_trade" || type === "daily_loss_limit") return { mode: "amount" }
+    if (type === "trading_window") return { timezone: tz, days: [1, 2, 3, 4, 5] }
+    return {}
+  }
+
   const openAddSheet = (type?: RuleType) => {
     setEditingRuleKey(null)
-    setSheetType(type ?? "max_position_size")
-    setSheetParams({})
+    setEditingRuleVersion(null)
+    setEditingRuleActive(true)
+    const t = type ?? "max_position_size"
+    setSheetType(t)
+    setSheetParams(defaultParamsForType(t))
     setSheetFieldErrors({})
+    setSheetFormError(null)
     setSheetOpen(true)
   }
 
   const openEditSheet = (rule: RuleRow) => {
     setEditingRuleKey(rule.rule_key)
+    setEditingRuleVersion(rule.version)
+    setEditingRuleActive(rule.active)
     setSheetType(rule.type as RuleType)
     setSheetParams(rule.parameters)
     setSheetFieldErrors({})
+    setSheetFormError(null)
     setSheetOpen(true)
   }
 
   const handleSave = async () => {
     if (!selectedAccountId) return
+    // Client‑side validation before sending to the server
+    const parsed = ruleParametersSchema.safeParse({ type: sheetType, parameters: sheetParams })
+    if (!parsed.success) {
+      setSheetFieldErrors(mapZodIssuesToFieldErrors(parsed.error.issues))
+      setSheetFormError("Check the rule values and try again.")
+      setPending(false)
+      return
+    }
+
     setPending(true)
     setStatusMessage(null)
     setSheetFieldErrors({})
+    setSheetFormError(null)
 
     try {
       if (editingRuleKey) {
-        // Find current rule to get version
-        const currentRule = rules.find((r) => r.rule_key === editingRuleKey)
-        if (!currentRule) {
+        // Use the version that was rendered when the sheet was opened
+        const expectedVersion = editingRuleVersion ?? 0
+        if (!expectedVersion) {
           setStatusMessage("That rule or account could not be found.")
           setPending(false)
           return
         }
         const result = await replaceRuleAction(
           editingRuleKey,
-          currentRule.version,
+          expectedVersion,
           sheetParams,
-          true,
+          editingRuleActive,
         )
         if (result.ok) {
           setStatusMessage(null)
+          setSheetFormError(null)
           setSheetOpen(false)
-          await loadRules(selectedAccountId)
+          setRules((prev) =>
+            prev.map((r) =>
+              r.rule_key === editingRuleKey ? (result.data as RuleRow) : r,
+            ),
+          )
+          setAllVersions((prev) => [result.data as RuleRow, ...prev])
+        } else if (result.error && result.error.includes("another tab")) {
+          // Rule was changed in another tab/device
+          setStatusMessage("This rule was changed or removed in another tab or device. Reload to see the latest version.")
+          setSheetFormError("This rule was changed or removed in another tab or device. Reload to see the latest version.")
+          setReloadNeeded(true)
         } else {
           if (result.fieldErrors && Object.keys(result.fieldErrors).length > 0) {
             setSheetFieldErrors(result.fieldErrors)
           }
+          setSheetFormError(result.error)
           setStatusMessage(result.error)
         }
       } else {
         const result = await addRuleAction(selectedAccountId, sheetType, sheetParams)
         if (result.ok) {
           setStatusMessage(null)
+          setSheetFormError(null)
           setSheetOpen(false)
-          await loadRules(selectedAccountId)
+          setRules((prev) => [...prev, result.data as RuleRow])
+          setAllVersions((prev) => [result.data as RuleRow, ...prev])
         } else {
           if (result.fieldErrors && Object.keys(result.fieldErrors).length > 0) {
             setSheetFieldErrors(result.fieldErrors)
           }
+          setSheetFormError(result.error)
           setStatusMessage(result.error)
         }
       }
@@ -254,7 +321,16 @@ export default function RulesPage() {
         !rule.active,
       )
       if (result.ok) {
-        await loadRules(selectedAccountId)
+        setRules((prev) =>
+          prev.map((r) =>
+            r.rule_key === rule.rule_key ? (result.data as RuleRow) : r,
+          ),
+        )
+        setAllVersions((prev) => [result.data as RuleRow, ...prev])
+      } else if (result.error && result.error.includes("another tab")) {
+        setStatusMessage("This rule was changed or removed in another tab or device. Reload to see the latest version.")
+        setSheetFormError("This rule was changed or removed in another tab or device. Reload to see the latest version.")
+        setReloadNeeded(true)
       } else {
         setStatusMessage(result.error)
       }
@@ -267,6 +343,7 @@ export default function RulesPage() {
 
   const handleRemove = (rule: RuleRow) => {
     setRuleToRemove(rule)
+    setRemovingRuleVersion(rule.version)
     setRemoveDialogOpen(true)
     removeButtonRef.current?.focus()
   }
@@ -276,9 +353,14 @@ export default function RulesPage() {
     setPending(true)
     setStatusMessage(null)
     try {
-      const result = await removeRuleAction(ruleToRemove!.rule_key, ruleToRemove!.version)
+      const expectedVersion = removingRuleVersion ?? 0
+      const result = await removeRuleAction(ruleToRemove!.rule_key, expectedVersion)
       if (result.ok) {
-        await loadRules(selectedAccountId)
+        setRules((prev) => prev.filter((r) => r.rule_key !== ruleToRemove!.rule_key))
+      } else if (result.error && result.error.includes("another tab")) {
+        setStatusMessage("This rule was changed or removed in another tab or device. Reload to see the latest version.")
+        setSheetFormError("This rule was changed or removed in another tab or device. Reload to see the latest version.")
+        setReloadNeeded(true)
       } else {
         setStatusMessage(result.error)
       }
@@ -326,6 +408,9 @@ export default function RulesPage() {
     )
   }
 
+  // Compute which rule types are already in use for the selected account
+  const usedTypes = rules.map((r) => r.type)
+
   // Group versions by rule_key for history
   const versionsByKey = new Map<string, RuleRow[]>()
   for (const v of allVersions) {
@@ -359,11 +444,19 @@ export default function RulesPage() {
               </Select>
             </div>
           )}
+          <Button variant="outline" onClick={() => openAddSheet()}>Add rule</Button>
         </div>
       </header>
 
       {statusMessage && (
-        <p className="text-sm text-destructive" role="alert">{statusMessage}</p>
+        <div className="flex items-center gap-2">
+          <p className="text-text text-sm border-l-2 border-border-strong bg-surface-2 px-3 py-2" role="alert">Error: {statusMessage}</p>
+          {reloadNeeded && (
+            <Button variant="outline" size="sm" onClick={() => { void loadData(); setReloadNeeded(false); setStatusMessage(null) }}>
+              Reload
+            </Button>
+          )}
+        </div>
       )}
 
       {rules.length === 0 ? (
@@ -378,15 +471,27 @@ export default function RulesPage() {
           </Card>
 
           {STARTER_TYPES.map((starter) => (
-            <Card key={starter.type} className="p-3 text-center cursor-pointer" onClick={() => openAddSheet(starter.type)}>
+            <Card
+              key={starter.type}
+              className="p-3 cursor-pointer text-left"
+              role="button"
+              tabIndex={0}
+              onClick={() => openAddSheet(starter.type)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault()
+                  openAddSheet(starter.type)
+                }
+              }}
+            >
               <CardHeader className="px-2 pb-2">
-                <CardTitle className="text-xs uppercase tracking-widest text-muted-foreground">
+                <CardTitle className="text-sm font-medium text-text">
                   {starter.label}
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-xs text-muted-foreground mt-1">
-                  Examples of rule types, not recommendations.
+                <p className="text-sm text-muted">
+                  {STARTER_DESCRIPTIONS[starter.type]}
                 </p>
               </CardContent>
             </Card>
@@ -434,6 +539,7 @@ export default function RulesPage() {
                     <Button
                       variant="outline"
                       size="sm"
+                      className="text-text"
                       disabled={pending}
                       onClick={() => openEditSheet(rule)}
                     >
@@ -442,6 +548,7 @@ export default function RulesPage() {
                     <Button
                       variant="outline"
                       size="sm"
+                      className="text-text"
                       disabled={pending}
                       ref={removeButtonRef}
                       onClick={() => handleRemove(rule)}
@@ -505,17 +612,19 @@ export default function RulesPage() {
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent side="right">
           <SheetHeader>
-            <SheetTitle>{editingRuleKey ? "Edit Rule" : "Add Rule"}</SheetTitle>
+            <SheetTitle>{editingRuleKey ? "Edit rule" : "Add rule"}</SheetTitle>
             <SheetClose />
           </SheetHeader>
 
           <div className="space-y-4 p-4">
-            <Select
+            {sheetFormError && <FieldError id="rule-form-error" message={sheetFormError} />}
+                          <Select
               value={sheetType}
               onValueChange={(val) => {
                 if (val) {
-                  setSheetType(val as RuleType)
-                  setSheetParams({})
+                  const t = val as RuleType
+                  setSheetType(t)
+                  setSheetParams(defaultParamsForType(t))
                 }
               }}
               disabled={editingRuleKey !== null}
@@ -525,16 +634,22 @@ export default function RulesPage() {
               </SelectTrigger>
               <SelectContent>
                 {ALL_RULE_TYPES.map((rt) => (
-                  <SelectItem key={rt.value} value={rt.value}>
-                    {rt.label}
+                  <SelectItem
+                    key={rt.value}
+                    value={rt.value}
+                    disabled={usedTypes.includes(rt.value)}
+                  >
+                    {usedTypes.includes(rt.value) ? (
+                      <>
+                        {rt.label} <span className="text-xs text-muted/70">Already added</span>
+                      </>)
+                      : rt.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
 
-            {sheetFieldErrors.type && (
-              <p className="text-sm text-destructive" role="alert">{sheetFieldErrors.type}</p>
-            )}
+            {sheetFieldErrors.type && <FieldError id="rule-type-error" message={sheetFieldErrors.type} />}
 
             {/* Fields per type */}
             {sheetType === "max_position_size" && (
@@ -545,22 +660,22 @@ export default function RulesPage() {
                   min={1}
                   max={1000000000}
                   step={1}
-                  placeholder="e.g. 10"
+                  aria-invalid={Boolean(sheetFieldErrors.max_size)}
+                  aria-describedby={sheetFieldErrors.max_size ? "rule-max-size-error" : undefined}
                   value={(sheetParams.max_size as number) ?? ""}
-                  onChange={(e) =>
-                    setSheetParams({ ...sheetParams, max_size: Number(e.target.value) || undefined })
-                  }
+                  onChange={(e) => {
+                    const v = e.target.value
+                    setSheetParams({ ...sheetParams, max_size: v === "" ? undefined : Number(v) })
+                  }}
                 />
-                {sheetFieldErrors.max_size && (
-                  <p className="text-sm text-destructive" role="alert">{sheetFieldErrors.max_size}</p>
-                )}
+                {sheetFieldErrors.max_size && <FieldError id="rule-max-size-error" message={sheetFieldErrors.max_size} />}
                 <label className="block text-sm text-muted-foreground mb-1">Unit</label>
                 <Select
-                  value={(sheetParams.unit as string) ?? "contracts"}
+                  value={(sheetParams.unit as string) ?? ""}
                   onValueChange={(val) => { if (val) setSheetParams({ ...sheetParams, unit: val }) }}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder="contracts" />
+                    <SelectValue placeholder="Select unit" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="contracts">contracts</SelectItem>
@@ -575,11 +690,11 @@ export default function RulesPage() {
               <div className="space-y-2">
                 <label className="block text-sm text-muted-foreground mb-1">Mode</label>
                 <Select
-                  value={(sheetParams.mode as string) ?? "amount"}
+                  value={(sheetParams.mode as string) ?? ""}
                   onValueChange={(val) => { if (val) setSheetParams({ ...sheetParams, mode: val }) }}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder="amount" />
+                    <SelectValue placeholder="Select mode" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="amount">amount</SelectItem>
@@ -591,15 +706,15 @@ export default function RulesPage() {
                   type="number"
                   min={0}
                   step={sheetParams.mode === "percent" ? 0.01 : 1}
-                  placeholder="e.g. 5"
+                  aria-invalid={Boolean(sheetFieldErrors.value)}
+                  aria-describedby={sheetFieldErrors.value ? "rule-value-error" : undefined}
                   value={(sheetParams.value as number) ?? ""}
-                  onChange={(e) =>
-                    setSheetParams({ ...sheetParams, value: Number(e.target.value) || undefined })
-                  }
+                  onChange={(e) => {
+                    const v = e.target.value
+                    setSheetParams({ ...sheetParams, value: v === "" ? undefined : Number(v) })
+                  }}
                 />
-                {sheetFieldErrors.value && (
-                  <p className="text-sm text-destructive" role="alert">{sheetFieldErrors.value}</p>
-                )}
+                {sheetFieldErrors.value && <FieldError id="rule-value-error" message={sheetFieldErrors.value} />}
                 {sheetParams.mode === "percent" && (
                   <span className="text-xs text-muted">% of {currency}</span>
                 )}
@@ -614,15 +729,15 @@ export default function RulesPage() {
                   min={1}
                   max={1000}
                   step={1}
-                  placeholder="e.g. 5"
+                  aria-invalid={Boolean(sheetFieldErrors.max_trades)}
+                  aria-describedby={sheetFieldErrors.max_trades ? "rule-max-trades-error" : undefined}
                   value={(sheetParams.max_trades as number) ?? ""}
-                  onChange={(e) =>
-                    setSheetParams({ ...sheetParams, max_trades: Number(e.target.value) || undefined })
-                  }
+                  onChange={(e) => {
+                    const v = e.target.value
+                    setSheetParams({ ...sheetParams, max_trades: v === "" ? undefined : Number(v) })
+                  }}
                 />
-                {sheetFieldErrors.max_trades && (
-                  <p className="text-sm text-destructive" role="alert">{sheetFieldErrors.max_trades}</p>
-                )}
+                {sheetFieldErrors.max_trades && <FieldError id="rule-max-trades-error" message={sheetFieldErrors.max_trades} />}
               </div>
             )}
 
@@ -640,30 +755,30 @@ export default function RulesPage() {
                   min={2}
                   max={20}
                   step={1}
-                  placeholder="e.g. 3"
+                  aria-invalid={Boolean(sheetFieldErrors.consecutive_losses)}
+                  aria-describedby={sheetFieldErrors.consecutive_losses ? "rule-consecutive-losses-error" : undefined}
                   value={(sheetParams.consecutive_losses as number) ?? ""}
-                  onChange={(e) =>
-                    setSheetParams({ ...sheetParams, consecutive_losses: Number(e.target.value) || undefined })
-                  }
+                  onChange={(e) => {
+                    const v = e.target.value
+                    setSheetParams({ ...sheetParams, consecutive_losses: v === "" ? undefined : Number(v) })
+                  }}
                 />
-                {sheetFieldErrors.consecutive_losses && (
-                  <p className="text-sm text-destructive" role="alert">{sheetFieldErrors.consecutive_losses}</p>
-                )}
+                {sheetFieldErrors.consecutive_losses && <FieldError id="rule-consecutive-losses-error" message={sheetFieldErrors.consecutive_losses} />}
                 <label className="block text-sm text-muted-foreground mb-1">Cooldown minutes</label>
                 <Input
                   type="number"
                   min={1}
                   max={1440}
                   step={1}
-                  placeholder="e.g. 30"
+                  aria-invalid={Boolean(sheetFieldErrors.cooldown_minutes)}
+                  aria-describedby={sheetFieldErrors.cooldown_minutes ? "rule-cooldown-minutes-error" : undefined}
                   value={(sheetParams.cooldown_minutes as number) ?? ""}
-                  onChange={(e) =>
-                    setSheetParams({ ...sheetParams, cooldown_minutes: Number(e.target.value) || undefined })
-                  }
+                  onChange={(e) => {
+                    const v = e.target.value
+                    setSheetParams({ ...sheetParams, cooldown_minutes: v === "" ? undefined : Number(v) })
+                  }}
                 />
-                {sheetFieldErrors.cooldown_minutes && (
-                  <p className="text-sm text-destructive" role="alert">{sheetFieldErrors.cooldown_minutes}</p>
-                )}
+                {sheetFieldErrors.cooldown_minutes && <FieldError id="rule-cooldown-minutes-error" message={sheetFieldErrors.cooldown_minutes} />}
               </div>
             )}
 
@@ -678,37 +793,35 @@ export default function RulesPage() {
                 <label className="block text-sm text-muted-foreground mb-1">Start HH:MM</label>
                 <Input
                   type="text"
-                  placeholder="e.g. 09:30"
+                  aria-invalid={Boolean(sheetFieldErrors.start)}
+                  aria-describedby={sheetFieldErrors.start ? "rule-start-error" : undefined}
                   value={(sheetParams.start as string) ?? ""}
                   onChange={(e) => setSheetParams({ ...sheetParams, start: e.target.value })}
                 />
-                {sheetFieldErrors.start && (
-                  <p className="text-sm text-destructive" role="alert">{sheetFieldErrors.start}</p>
-                )}
+                {sheetFieldErrors.start && <FieldError id="rule-start-error" message={sheetFieldErrors.start} />}
                 <label className="block text-sm text-muted-foreground mb-1">End HH:MM</label>
                 <Input
                   type="text"
-                  placeholder="e.g. 11:30"
+                  aria-invalid={Boolean(sheetFieldErrors.end)}
+                  aria-describedby={sheetFieldErrors.end ? "rule-end-error" : undefined}
                   value={(sheetParams.end as string) ?? ""}
                   onChange={(e) => setSheetParams({ ...sheetParams, end: e.target.value })}
                 />
-                {sheetFieldErrors.end && (
-                  <p className="text-sm text-destructive" role="alert">{sheetFieldErrors.end}</p>
-                )}
+                {sheetFieldErrors.end && <FieldError id="rule-end-error" message={sheetFieldErrors.end} />}
                 <label className="block text-sm text-muted-foreground mb-1">Timezone</label>
                 <Input
                   type="text"
-                  placeholder={tz}
+                  aria-invalid={Boolean(sheetFieldErrors.timezone)}
+                  aria-describedby={sheetFieldErrors.timezone ? "rule-timezone-error" : undefined}
                   value={(sheetParams.timezone as string) ?? tz}
                   onChange={(e) => setSheetParams({ ...sheetParams, timezone: e.target.value })}
                 />
-                {sheetFieldErrors.timezone && (
-                  <p className="text-sm text-destructive" role="alert">{sheetFieldErrors.timezone}</p>
-                )}
+                {sheetFieldErrors.timezone && <FieldError id="rule-timezone-error" message={sheetFieldErrors.timezone} />}
                 <label className="block text-sm text-muted-foreground mb-1">Days (1=Mon .. 7=Sun)</label>
                 <Input
                   type="text"
-                  placeholder="1,2,3,4,5"
+                  aria-invalid={Boolean(sheetFieldErrors.days)}
+                  aria-describedby={sheetFieldErrors.days ? "rule-days-error" : undefined}
                   value={
                     Array.isArray(sheetParams.days)
                       ? (sheetParams.days as number[]).join(",")
@@ -724,9 +837,7 @@ export default function RulesPage() {
                     })
                   }
                 />
-                {sheetFieldErrors.days && (
-                  <p className="text-sm text-destructive" role="alert">{sheetFieldErrors.days}</p>
-                )}
+                {sheetFieldErrors.days && <FieldError id="rule-days-error" message={sheetFieldErrors.days} />}
               </div>
             )}
 
@@ -741,7 +852,7 @@ export default function RulesPage() {
               disabled={pending}
               onClick={() => void handleSave()}
             >
-              {pending ? "Saving..." : editingRuleKey ? "Update Rule" : "Add Rule"}
+              {pending ? "Saving..." : editingRuleKey ? "Save rule" : "Add rule"}
             </Button>
             <Button variant="outline" onClick={() => setSheetOpen(false)} disabled={pending}>
               Cancel

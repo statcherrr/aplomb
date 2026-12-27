@@ -2,7 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { ruleParametersSchema, type RuleType } from "@/lib/rules/schema"
-import { mapRuleError } from "@/lib/rules/errors"
+import { mapRuleError, mapZodIssuesToFieldErrors } from "@/lib/rules/errors"
 import { z } from "zod"
 
 type RuleRow = {
@@ -20,15 +20,6 @@ type RuleRow = {
 
 type ActionResult<T> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: Record<string, string> }
 
-function mapZodFieldErrors(err: z.ZodError): Record<string, string> {
-  const result: Record<string, string> = {}
-  for (const issue of err.issues) {
-    const field = String(issue.path[0] ?? "")
-    if (field && !result[field]) result[field] = issue.message
-  }
-  return result
-}
-
 async function requireUser(): Promise<{ supabase: Awaited<ReturnType<typeof createClient>>; user: { id: string } }> {
   const supabase = await createClient()
   const { data } = await supabase.auth.getUser()
@@ -36,6 +27,35 @@ async function requireUser(): Promise<{ supabase: Awaited<ReturnType<typeof crea
     throw new Error("Unauthenticated")
   }
   return { supabase, user: data.user }
+}
+
+function logServerError(context: string, err: unknown) {
+  // Log issue paths and messages (no values the user typed) for Zod errors;
+  // otherwise log code, message, details, hint only.
+  let safe: unknown
+  if (err instanceof z.ZodError) {
+    safe = err.issues.map((issue) => ({
+      path: issue.path,
+      message: issue.message,
+    }))
+  } else if (Array.isArray(err) && err.every((item) => item && typeof item === "object" && "path" in item && "message" in item)) {
+    safe = (err as Array<{ path: unknown; message: unknown }>).map((issue) => ({
+      path: issue.path,
+      message: issue.message,
+    }))
+  } else {
+    const obj: Record<string, unknown> = {}
+    if (typeof err === "object" && err !== null) {
+      if ("code" in err) obj.code = (err as { code: unknown }).code
+      if ("message" in err) obj.message = (err as { message: unknown }).message
+      if ("details" in err) obj.details = (err as { details: unknown }).details
+      if ("hint" in err) obj.hint = (err as { hint: unknown }).hint
+    } else {
+      obj.value = String(err)
+    }
+    safe = obj
+  }
+  console.error(`[rules:${context}]`, JSON.stringify(safe))
 }
 
 export async function addRuleAction(
@@ -58,6 +78,7 @@ export async function addRuleAction(
     })
 
     if (error) {
+      logServerError("add", error)
       return {
         ok: false,
         error: mapRuleError(error),
@@ -71,12 +92,14 @@ export async function addRuleAction(
     }
   } catch (err: unknown) {
     if (err instanceof z.ZodError) {
+      logServerError("add:zod", err.issues)
       return {
         ok: false,
         error: mapRuleError(err),
-        fieldErrors: mapZodFieldErrors(err),
+        fieldErrors: mapZodIssuesToFieldErrors(err.issues),
       }
     }
+    logServerError("add", err)
     return {
       ok: false,
       error: mapRuleError(err),
@@ -94,7 +117,7 @@ export async function replaceRuleAction(
   try {
     const { supabase } = await requireUser()
 
-    // Fetch current rule to get type for validation
+    // Fetch only the TYPE (never the version) to validate parameters
     const { data: currentRule, error: fetchError } = await supabase
       .from("rules")
       .select("type")
@@ -103,6 +126,7 @@ export async function replaceRuleAction(
       .maybeSingle()
 
     if (fetchError || !currentRule) {
+      logServerError("replace:fetch", fetchError ?? { code: "RL004" })
       return {
         ok: false,
         error: mapRuleError({ code: "RL004" }),
@@ -124,6 +148,15 @@ export async function replaceRuleAction(
     })
 
     if (error) {
+      console.error(
+        "[rules:replace:conflict]",
+        JSON.stringify({
+          rule_key: p_rule_key,
+          expected_version: p_expected_version,
+          error: { code: (error as { code?: unknown }).code },
+        }),
+      )
+      logServerError("replace", error)
       return {
         ok: false,
         error: mapRuleError(error),
@@ -137,12 +170,14 @@ export async function replaceRuleAction(
     }
   } catch (err: unknown) {
     if (err instanceof z.ZodError) {
+      logServerError("replace:zod", err.issues)
       return {
         ok: false,
         error: mapRuleError(err),
-        fieldErrors: mapZodFieldErrors(err),
+        fieldErrors: mapZodIssuesToFieldErrors(err.issues),
       }
     }
+    logServerError("replace", err)
     return {
       ok: false,
       error: mapRuleError(err),
@@ -164,6 +199,7 @@ export async function removeRuleAction(
     })
 
     if (error) {
+      logServerError("remove", error)
       return {
         ok: false,
         error: mapRuleError(error),
@@ -176,6 +212,7 @@ export async function removeRuleAction(
       data: (data ?? {}) as RuleRow,
     }
   } catch (err: unknown) {
+    logServerError("remove", err)
     return {
       ok: false,
       error: mapRuleError(err),

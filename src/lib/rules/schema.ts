@@ -25,13 +25,13 @@ export const RULE_TYPE_LABELS: Record<RuleType, string> = {
 
 /** Zod discriminated union: one schema per rule type, matching the SQL validate_rule_parameters exactly. */
 const maxPositionSizeSchema = z.object({
-  max_size: z.number().int().positive().max(1_000_000_000),
-  unit: z.enum(["contracts", "lots", "shares"]),
+  max_size: z.number({ error: "Enter a maximum size." }).int().positive().max(1_000_000_000),
+  unit: z.enum(["contracts", "lots", "shares"], { error: "Enter a unit." }),
 })
 
 const maxRiskPerTradeSchema = z.object({
-  mode: z.enum(["amount", "percent"]),
-  value: z.number().positive(),
+  mode: z.enum(["amount", "percent"], { error: "Enter a mode." }),
+  value: z.number({ error: "Enter a value." }).positive(),
 }).refine((data) => {
   if (data.mode === "percent" && data.value > 100) {
     return false
@@ -42,8 +42,8 @@ const maxRiskPerTradeSchema = z.object({
 })
 
 const dailyLossLimitSchema = z.object({
-  mode: z.enum(["amount", "percent"]),
-  value: z.number().positive(),
+  mode: z.enum(["amount", "percent"], { error: "Enter a mode." }),
+  value: z.number({ error: "Enter a value." }).positive(),
 }).refine((data) => {
   if (data.mode === "percent" && data.value > 100) {
     return false
@@ -54,13 +54,13 @@ const dailyLossLimitSchema = z.object({
 })
 
 const maxTradesPerDaySchema = z.object({
-  max_trades: z.number().int().min(1).max(1000),
+  max_trades: z.number({ error: "Enter the number of trades." }).int().min(1).max(1000),
 })
 
 const tradingWindowSchema = z.object({
-  start: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "HH:MM format"),
-  end: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "HH:MM format"),
-  timezone: z.string(),
+  start: z.string({ error: "Enter start and end times." }).regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "HH:MM format"),
+  end: z.string({ error: "Enter start and end times." }).regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "HH:MM format"),
+  timezone: z.string({ error: "Enter a timezone." }),
   days: z.array(z.number().int().min(1).max(7)).refine((arr) => {
     if (arr.length === 0) return false
     // Check uniqueness
@@ -73,8 +73,8 @@ const tradingWindowSchema = z.object({
 const stopRequiredSchema = z.object({})
 
 const cooldownAfterLossesSchema = z.object({
-  consecutive_losses: z.number().int().min(2).max(20),
-  cooldown_minutes: z.number().int().min(1).max(1440),
+  consecutive_losses: z.number({ error: "Enter a number of consecutive losses." }).int().min(2).max(20),
+  cooldown_minutes: z.number({ error: "Enter cooldown minutes." }).int().min(1).max(1440),
 })
 
 const noAddingToLosersSchema = z.object({})
