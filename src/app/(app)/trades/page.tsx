@@ -75,9 +75,11 @@ export default function TradesPage() {
 
   const hasActiveFilters = Boolean(filterSymbol || filterSide || filterAssetClass || filterStatus || filterFrom || filterTo)
 
+  const applyFilterToken = useRef(0)
+
   const loadTrades = useCallback(async (accountId: string, currentOffset: number, append: boolean, filters: {
     symbol: string; side: string; assetClass: string; status: string; from: string; to: string
-  }) => {
+  }, token?: number) => {
     const supabase = createClient()
     let q = supabase.from("trades").select("*").eq("account_id", accountId).is("deleted_at", null)
     if (filters.symbol.trim()) q = q.ilike("symbol", filters.symbol.trim())
@@ -93,6 +95,7 @@ export default function TradesPage() {
     }
     q = q.order("entry_time", { ascending: false }).range(currentOffset, currentOffset + PAGE_SIZE - 1)
     const { data, error: fetchError } = await q
+    if (token !== undefined && token !== applyFilterToken.current) return
     if (fetchError) {
       setError("Something went wrong. Try again.")
       return
@@ -138,17 +141,13 @@ export default function TradesPage() {
   // Reload trades when account changes (via URL) - loadData handles initial; but filter changes need reload
   // We'll handle filter apply manually.
 
-  const applyFilterToken = useRef(0)
-
   const applyFilters = useCallback(async () => {
     if (!selectedAccountId) return
     const token = ++applyFilterToken.current
     setOffset(0)
     setLoading(true)
-    await loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo })
+    await loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo }, token)
     setLoading(false)
-    // Only apply if this is still the latest request
-    if (applyFilterToken.current !== token) return
   }, [selectedAccountId, filterSymbol, filterSide, filterAssetClass, filterStatus, filterFrom, filterTo, loadTrades])
 
   // Auto-apply filters when they change

@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation"
 import * as React from "react"
 
 const tabItems = [
-  { label: "Dashboard", href: "/" },
+  { label: "Dashboard", href: "/dashboard" },
   { label: "Trades", href: "/trades" },
   { label: "Stats", href: "/stats" },
   { label: "Rules", href: "/rules" },

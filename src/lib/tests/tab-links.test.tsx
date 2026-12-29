@@ -12,7 +12,7 @@ describe("BottomTabBar renders links and active state", () => {
     render(<BottomTabBar onMore={() => {}} />)
     const links = screen.getAllByRole("link", { name: /dashboard|trades|stats|rules/i })
     expect(links).toHaveLength(4)
-    expect(links[0]).toHaveAttribute("href", "/")
+    expect(links[0]).toHaveAttribute("href", "/dashboard")
     expect(links[1]).toHaveAttribute("href", "/trades")
     expect(links[2]).toHaveAttribute("href", "/stats")
     expect(links[3]).toHaveAttribute("href", "/rules")

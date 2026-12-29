@@ -17,7 +17,6 @@
   "type": "commonjs",
   "dependencies": {
     "@base-ui/react": "^1.9.0",
-    "@radix-ui/react-dialog": "^1.0.5",
     "@supabase/supabase-js": "^2.120.0",
     "@supabase/ssr": "^0.12.7",
     "zod": "^4.6.7",
