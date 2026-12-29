@@ -36,9 +36,11 @@ describe("AppShell renders correctly", () => {
     // @testing-library/react uses document.title / pathname
     const pathname = "/dashboard"
     expect(document.body.contains(tabBar)).toBe(true)
-    // Find buttons in the tab bar and check active state
+    // Find links and buttons in the tab bar
+    const links = tabBar.querySelectorAll("a")
     const buttons = tabBar.querySelectorAll("button")
-    expect(buttons.length).toBe(5)
+    expect(links.length).toBe(4)
+    expect(buttons.length).toBe(1)
   })
 
   it("drawer renders role='dialog' in a portal and not as a sibling of <main>", async () => {

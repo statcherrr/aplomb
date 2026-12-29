@@ -138,12 +138,17 @@ export default function TradesPage() {
   // Reload trades when account changes (via URL) - loadData handles initial; but filter changes need reload
   // We'll handle filter apply manually.
 
+  const applyFilterToken = useRef(0)
+
   const applyFilters = useCallback(async () => {
     if (!selectedAccountId) return
+    const token = ++applyFilterToken.current
     setOffset(0)
     setLoading(true)
     await loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo })
     setLoading(false)
+    // Only apply if this is still the latest request
+    if (applyFilterToken.current !== token) return
   }, [selectedAccountId, filterSymbol, filterSide, filterAssetClass, filterStatus, filterFrom, filterTo, loadTrades])
 
   // Auto-apply filters when they change
