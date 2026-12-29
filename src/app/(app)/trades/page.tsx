@@ -31,6 +31,7 @@ export default function TradesPage() {
   const [trades, setTrades] = useState<TradeRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [ready, setReady] = useState(false)
   const [pending, setPending] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
 
@@ -75,11 +76,13 @@ export default function TradesPage() {
 
   const hasActiveFilters = Boolean(filterSymbol || filterSide || filterAssetClass || filterStatus || filterFrom || filterTo)
 
-  const applyFilterToken = useRef(0)
+  // Every list request takes a number; only the latest may write state.
+  const requestSeq = useRef(0)
 
   const loadTrades = useCallback(async (accountId: string, currentOffset: number, append: boolean, filters: {
     symbol: string; side: string; assetClass: string; status: string; from: string; to: string
-  }, token?: number) => {
+  }) => {
+    const seq = ++requestSeq.current
     const supabase = createClient()
     let q = supabase.from("trades").select("*").eq("account_id", accountId).is("deleted_at", null)
     if (filters.symbol.trim()) q = q.ilike("symbol", filters.symbol.trim())
@@ -95,11 +98,13 @@ export default function TradesPage() {
     }
     q = q.order("entry_time", { ascending: false }).range(currentOffset, currentOffset + PAGE_SIZE - 1)
     const { data, error: fetchError } = await q
-    if (token !== undefined && token !== applyFilterToken.current) return
+    if (seq !== requestSeq.current) return
+    setLoading(false)
     if (fetchError) {
       setError("Something went wrong. Try again.")
       return
     }
+    setOffset(currentOffset)
     const rows = (data as TradeRow[]) ?? []
     if (append) setTrades((prev) => [...prev, ...rows])
     else setTrades(rows)
@@ -121,42 +126,27 @@ export default function TradesPage() {
       // instruments
       const { data: instrData } = await supabase.from("instruments").select("*").order("symbol")
       setInstruments((instrData as Instrument[]) ?? [])
-      const acctId = rawAccountId || (accts.length > 0 ? accts[0].id : undefined)
-      if (acctId) {
-        setOffset(0)
-        await loadTrades(acctId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo })
-      }
+      if (!rawAccountId && accts.length === 0) setLoading(false)
+      setReady(true)
     } catch {
       setError("Something went wrong. Try again.")
-    } finally {
       setLoading(false)
     }
-  }, [rawAccountId, loadTrades, filterSymbol, filterSide, filterAssetClass, filterStatus, filterFrom, filterTo])
+  }, [rawAccountId])
 
   useEffect(() => {
     const timer = setTimeout(() => { void loadData() }, 0)
     return () => clearTimeout(timer)
   }, [loadData])
 
-  // Reload trades when account changes (via URL) - loadData handles initial; but filter changes need reload
-  // We'll handle filter apply manually.
-
-  const applyFilters = useCallback(async () => {
-    if (!selectedAccountId) return
-    const token = ++applyFilterToken.current
-    setOffset(0)
-    setLoading(true)
-    await loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo }, token)
-    setLoading(false)
-  }, [selectedAccountId, filterSymbol, filterSide, filterAssetClass, filterStatus, filterFrom, filterTo, loadTrades])
-
-  // Auto-apply filters when they change
+  // The only place the list reloads for account or filter changes.
   useEffect(() => {
-    if (!selectedAccountId || loading) return
-    const t = setTimeout(() => { void applyFilters() }, 300)
+    if (!ready || !selectedAccountId) return
+    const t = setTimeout(() => {
+      void loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo })
+    }, filterSymbol ? 300 : 0)
     return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterSymbol, filterSide, filterAssetClass, filterStatus, filterFrom, filterTo])
+  }, [ready, selectedAccountId, filterSymbol, filterSide, filterAssetClass, filterStatus, filterFrom, filterTo, loadTrades])
 
   const handleAccountChange = (val: string | null) => {
     if (val) router.push(`?account=${val}`)
@@ -165,9 +155,7 @@ export default function TradesPage() {
   const handleLoadMore = async () => {
     if (!selectedAccountId || loadingMore) return
     setLoadingMore(true)
-    const newOffset = offset + PAGE_SIZE
-    await loadTrades(selectedAccountId, newOffset, true, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo })
-    setOffset(newOffset)
+    await loadTrades(selectedAccountId, offset + PAGE_SIZE, true, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo })
     setLoadingMore(false)
   }
 
@@ -257,7 +245,6 @@ export default function TradesPage() {
       const result = await createTradeAction(selectedAccountId, parsed.data as Record<string, unknown>)
       if (result.ok) {
         setSheetOpen(false)
-        setOffset(0)
         await loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo })
       } else {
         if (result.fieldErrors && Object.keys(result.fieldErrors).length > 0) {
@@ -293,7 +280,7 @@ export default function TradesPage() {
     return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   }
 
-  if (loading && trades.length === 0 && accounts.length === 0) {
+  if (loading && !error) {
     return (
       <section className="p-4 min-h-screen">
         <h1 className="text-2xl font-bold text-text mb-4">Trades</h1>
@@ -345,9 +332,9 @@ export default function TradesPage() {
 
       {/* Filters */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
-        <Input placeholder="Symbol" value={filterSymbol} onChange={(e) => setFilterSymbol(e.target.value)} />
+        <Input aria-label="Filter symbol" placeholder="Symbol" value={filterSymbol} onChange={(e) => setFilterSymbol(e.target.value)} />
         <Select value={filterSide} onValueChange={(v) => setFilterSide(v ?? "")}>
-          <SelectTrigger><SelectValue placeholder="Side" /></SelectTrigger>
+          <SelectTrigger aria-label="Filter side"><SelectValue placeholder="Side" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="">All sides</SelectItem>
             <SelectItem value="long">Long</SelectItem>
@@ -355,7 +342,7 @@ export default function TradesPage() {
           </SelectContent>
         </Select>
         <Select value={filterAssetClass} onValueChange={(v) => setFilterAssetClass(v ?? "")}>
-          <SelectTrigger><SelectValue placeholder="Asset class" /></SelectTrigger>
+          <SelectTrigger aria-label="Filter asset class"><SelectValue placeholder="Asset class" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="">All classes</SelectItem>
             <SelectItem value="futures">Futures</SelectItem>
@@ -364,15 +351,15 @@ export default function TradesPage() {
           </SelectContent>
         </Select>
         <Select value={filterStatus} onValueChange={(v) => setFilterStatus(v ?? "")}>
-          <SelectTrigger><SelectValue placeholder="Status" /></SelectTrigger>
+          <SelectTrigger aria-label="Filter status"><SelectValue placeholder="Status" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="">All</SelectItem>
             <SelectItem value="open">Open</SelectItem>
             <SelectItem value="closed">Closed</SelectItem>
           </SelectContent>
         </Select>
-        <Input type="date" value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} />
-        <Input type="date" value={filterTo} onChange={(e) => setFilterTo(e.target.value)} />
+        <Input aria-label="From date" type="date" value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} />
+        <Input aria-label="To date" type="date" value={filterTo} onChange={(e) => setFilterTo(e.target.value)} />
       </div>
 
       {trades.length === 0 ? (
@@ -445,7 +432,7 @@ export default function TradesPage() {
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Asset class</label>
               <Select value={assetClass} onValueChange={(v) => { if (v) { setAssetClass(v as "futures" | "forex" | "equities"); setSymbol("") } }}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger aria-label="Asset class"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {ASSET_CLASSES.map((ac) => <SelectItem key={ac.value} value={ac.value}>{ac.label}</SelectItem>)}
                 </SelectContent>
@@ -454,10 +441,10 @@ export default function TradesPage() {
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Symbol</label>
               {assetClass === "equities" ? (
-                <Input value={symbol} onChange={(e) => setSymbol(e.target.value)} aria-invalid={Boolean(fieldErrors.symbol)} />
+                <Input aria-label="Symbol" value={symbol} onChange={(e) => setSymbol(e.target.value)} aria-invalid={Boolean(fieldErrors.symbol)} />
               ) : (
                 <Select value={symbol} onValueChange={(v) => { if (v) setSymbol(v) }}>
-                  <SelectTrigger><SelectValue placeholder="Select symbol" /></SelectTrigger>
+                  <SelectTrigger aria-label="Symbol"><SelectValue placeholder="Select symbol" /></SelectTrigger>
                   <SelectContent>
                     {instrumentsForClass.map((i) => <SelectItem key={i.id} value={i.symbol}>{i.symbol} — {i.name}</SelectItem>)}
                   </SelectContent>
@@ -468,7 +455,7 @@ export default function TradesPage() {
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Side</label>
               <Select value={side} onValueChange={(v) => { if (v) setSide(v as "long" | "short") }}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger aria-label="Side"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {SIDES.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
                 </SelectContent>
@@ -476,46 +463,46 @@ export default function TradesPage() {
             </div>
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Size ({sizeLabelFor(assetClass)})</label>
-              <Input type="number" min={0} step={assetClass === "futures" ? 1 : 0.01} value={size} onChange={(e) => setSize(e.target.value)} aria-invalid={Boolean(fieldErrors.size)} aria-describedby={fieldErrors.size ? "trade-size-error" : undefined} />
+              <Input aria-label={`Size (${sizeLabelFor(assetClass)})`} type="number" min={0} step={assetClass === "futures" ? 1 : 0.01} value={size} onChange={(e) => setSize(e.target.value)} aria-invalid={Boolean(fieldErrors.size)} aria-describedby={fieldErrors.size ? "trade-size-error" : undefined} />
               {fieldErrors.size && <FieldError id="trade-size-error" message={fieldErrors.size} />}
             </div>
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Entry time ({tz})</label>
-              <Input type="datetime-local" value={entryTime} onChange={(e) => setEntryTime(e.target.value)} aria-invalid={Boolean(fieldErrors.entry_time)} aria-describedby={fieldErrors.entry_time ? "trade-entry-time-error" : undefined} />
+              <Input aria-label="Entry time" type="datetime-local" value={entryTime} onChange={(e) => setEntryTime(e.target.value)} aria-invalid={Boolean(fieldErrors.entry_time)} aria-describedby={fieldErrors.entry_time ? "trade-entry-time-error" : undefined} />
               {fieldErrors.entry_time && <FieldError id="trade-entry-time-error" message={fieldErrors.entry_time} />}
             </div>
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Entry price</label>
-              <Input type="number" min={0} step="any" value={entryPrice} onChange={(e) => setEntryPrice(e.target.value)} aria-invalid={Boolean(fieldErrors.entry_price)} aria-describedby={fieldErrors.entry_price ? "trade-entry-price-error" : undefined} />
+              <Input aria-label="Entry price" type="number" min={0} step="any" value={entryPrice} onChange={(e) => setEntryPrice(e.target.value)} aria-invalid={Boolean(fieldErrors.entry_price)} aria-describedby={fieldErrors.entry_price ? "trade-entry-price-error" : undefined} />
               {fieldErrors.entry_price && <FieldError id="trade-entry-price-error" message={fieldErrors.entry_price} />}
             </div>
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Exit time ({tz}, optional)</label>
-              <Input type="datetime-local" value={exitTime} onChange={(e) => setExitTime(e.target.value)} aria-invalid={Boolean(fieldErrors.exit_time)} aria-describedby={fieldErrors.exit_time ? "trade-exit-time-error" : undefined} />
+              <Input aria-label="Exit time" type="datetime-local" value={exitTime} onChange={(e) => setExitTime(e.target.value)} aria-invalid={Boolean(fieldErrors.exit_time)} aria-describedby={fieldErrors.exit_time ? "trade-exit-time-error" : undefined} />
               {fieldErrors.exit_time && <FieldError id="trade-exit-time-error" message={fieldErrors.exit_time} />}
             </div>
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Exit price (optional)</label>
-              <Input type="number" min={0} step="any" value={exitPrice} onChange={(e) => setExitPrice(e.target.value)} aria-invalid={Boolean(fieldErrors.exit_price)} aria-describedby={fieldErrors.exit_price ? "trade-exit-price-error" : undefined} />
+              <Input aria-label="Exit price" type="number" min={0} step="any" value={exitPrice} onChange={(e) => setExitPrice(e.target.value)} aria-invalid={Boolean(fieldErrors.exit_price)} aria-describedby={fieldErrors.exit_price ? "trade-exit-price-error" : undefined} />
               {fieldErrors.exit_price && <FieldError id="trade-exit-price-error" message={fieldErrors.exit_price} />}
             </div>
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Stop price (optional)</label>
-              <Input type="number" min={0} step="any" value={stopPrice} onChange={(e) => setStopPrice(e.target.value)} aria-invalid={Boolean(fieldErrors.stop_price)} aria-describedby={fieldErrors.stop_price ? "trade-stop-price-error" : undefined} />
+              <Input aria-label="Stop price" type="number" min={0} step="any" value={stopPrice} onChange={(e) => setStopPrice(e.target.value)} aria-invalid={Boolean(fieldErrors.stop_price)} aria-describedby={fieldErrors.stop_price ? "trade-stop-price-error" : undefined} />
               {fieldErrors.stop_price && <FieldError id="trade-stop-price-error" message={fieldErrors.stop_price} />}
             </div>
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Fees</label>
-              <Input type="number" min={0} step="any" value={fees} onChange={(e) => setFees(e.target.value)} aria-invalid={Boolean(fieldErrors.fees)} aria-describedby={fieldErrors.fees ? "trade-fees-error" : undefined} />
+              <Input aria-label="Fees" type="number" min={0} step="any" value={fees} onChange={(e) => setFees(e.target.value)} aria-invalid={Boolean(fieldErrors.fees)} aria-describedby={fieldErrors.fees ? "trade-fees-error" : undefined} />
               {fieldErrors.fees && <FieldError id="trade-fees-error" message={fieldErrors.fees} />}
             </div>
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Setup (optional)</label>
-              <Input value={setup} onChange={(e) => setSetup(e.target.value)} />
+              <Input aria-label="Setup" value={setup} onChange={(e) => setSetup(e.target.value)} />
             </div>
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Notes (optional)</label>
-              <textarea className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
+              <textarea aria-label="Notes" className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
           </div>
           <SheetFooter>
