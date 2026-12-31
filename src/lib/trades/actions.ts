@@ -85,6 +85,7 @@ export async function createTradeAction(
     // Normalize null/empty for optional text fields
     if (clean.setup === null) delete clean.setup
     if (clean.notes === null) delete clean.notes
+    if (clean.external_id === null) delete clean.external_id
     if (clean.exit_time === null) delete clean.exit_time
     if (clean.exit_price === null) delete clean.exit_price
     if (clean.stop_price === null) delete clean.stop_price
@@ -117,6 +118,151 @@ export async function createTradeAction(
       }
     }
     logServerError("create", err)
+    return {
+      ok: false,
+      error: mapTradeError(err),
+      fieldErrors: {},
+    }
+  }
+}
+
+export async function updateTradeAction(
+  p_trade_id: string,
+  p_expected_revision: number,
+  p_trade: Record<string, unknown>,
+): Promise<ActionResult<TradeRow>> {
+  try {
+    // Validate id and revision
+    const idSchema = z.string().uuid()
+    const revSchema = z.number().int().positive()
+    idSchema.parse(p_trade_id)
+    revSchema.parse(p_expected_revision)
+
+    // Reject unknown keys up front
+    for (const key of Object.keys(p_trade)) {
+      if (!TRADE_ALLOWED_KEYS.includes(key as (typeof TRADE_ALLOWED_KEYS)[number])) {
+        return { ok: false, error: "Check the trade values and try again.", fieldErrors: { _form: "Unexpected field." } }
+      }
+    }
+
+    const parsed = tradeSchema.parse(p_trade)
+
+    const clean: Record<string, unknown> = {}
+    for (const key of TRADE_ALLOWED_KEYS) {
+      if (parsed[key as keyof typeof parsed] !== undefined) {
+        clean[key] = parsed[key as keyof typeof parsed]
+      }
+    }
+    if (clean.setup === null) delete clean.setup
+    if (clean.notes === null) delete clean.notes
+    if (clean.external_id === null) delete clean.external_id
+    if (clean.exit_time === null) delete clean.exit_time
+    if (clean.exit_price === null) delete clean.exit_price
+    if (clean.stop_price === null) delete clean.stop_price
+    if (clean.fees === undefined) clean.fees = 0
+
+    const { supabase } = await requireUser()
+
+    const { data, error } = await supabase.rpc("update_trade", {
+      p_trade_id: p_trade_id,
+      p_expected_revision: p_expected_revision,
+      p_trade: clean,
+    })
+
+    if (error) {
+      logServerError("update", error)
+      return {
+        ok: false,
+        error: mapTradeError(error),
+        fieldErrors: {},
+      }
+    }
+
+    return { ok: true, data: data as TradeRow }
+  } catch (err: unknown) {
+    if (err instanceof z.ZodError) {
+      logServerError("update:zod", err.issues)
+      return {
+        ok: false,
+        error: mapTradeError(err),
+        fieldErrors: mapZodIssuesToFieldErrors(err.issues),
+      }
+    }
+    logServerError("update", err)
+    return {
+      ok: false,
+      error: mapTradeError(err),
+      fieldErrors: {},
+    }
+  }
+}
+
+export async function deleteTradeAction(
+  p_trade_id: string,
+  p_expected_revision: number,
+): Promise<ActionResult<TradeRow>> {
+  try {
+    const idSchema = z.string().uuid()
+    const revSchema = z.number().int().positive()
+    idSchema.parse(p_trade_id)
+    revSchema.parse(p_expected_revision)
+
+    const { supabase } = await requireUser()
+
+    const { data, error } = await supabase.rpc("delete_trade", {
+      p_trade_id: p_trade_id,
+      p_expected_revision: p_expected_revision,
+    })
+
+    if (error) {
+      logServerError("delete", error)
+      return {
+        ok: false,
+        error: mapTradeError(error),
+        fieldErrors: {},
+      }
+    }
+
+    return { ok: true, data: data as TradeRow }
+  } catch (err: unknown) {
+    logServerError("delete", err)
+    return {
+      ok: false,
+      error: mapTradeError(err),
+      fieldErrors: {},
+    }
+  }
+}
+
+export async function restoreTradeAction(
+  p_trade_id: string,
+  p_expected_revision: number,
+): Promise<ActionResult<TradeRow>> {
+  try {
+    const idSchema = z.string().uuid()
+    const revSchema = z.number().int().positive()
+    idSchema.parse(p_trade_id)
+    revSchema.parse(p_expected_revision)
+
+    const { supabase } = await requireUser()
+
+    const { data, error } = await supabase.rpc("restore_trade", {
+      p_trade_id: p_trade_id,
+      p_expected_revision: p_expected_revision,
+    })
+
+    if (error) {
+      logServerError("restore", error)
+      return {
+        ok: false,
+        error: mapTradeError(error),
+        fieldErrors: {},
+      }
+    }
+
+    return { ok: true, data: data as TradeRow }
+  } catch (err: unknown) {
+    logServerError("restore", err)
     return {
       ok: false,
       error: mapTradeError(err),

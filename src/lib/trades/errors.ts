@@ -3,8 +3,10 @@ import { z } from "zod"
 export const TRADE_ERRORS: Record<string, string> = {
   TR001: "Check the trade values and try again.",
   TR002: "Unknown instrument.",
+  TR003: "This trade changed elsewhere. Reload it and try again.",
   TR004: "That account or trade could not be found.",
   TR005: "Account currency does not match instrument.",
+  TR006: "This trade is in the wrong state.",
 }
 
 export function mapTradeError(error: unknown): string {
@@ -28,7 +30,7 @@ export function mapTradeError(error: unknown): string {
     return TRADE_ERRORS[code]
   }
   // TR003/TR006 not in required map but handle gracefully
-  if (code === "TR003") return "This trade was changed. Reload to see the latest version."
+  if (code === "TR003") return "This trade changed elsewhere. Reload it and try again."
   if (code === "TR006") return "This trade is in the wrong state."
   return "Something went wrong. Try again."
 }

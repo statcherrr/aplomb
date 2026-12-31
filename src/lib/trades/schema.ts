@@ -33,6 +33,7 @@ export const tradeSchema = z
     fees: z.number().min(0, "Fees cannot be negative.").max(1_000_000_000_000).optional(),
     setup: z.string().max(100, "Setup is too long.").optional().nullable(),
     notes: z.string().max(5000, "Notes are too long.").optional().nullable(),
+    external_id: z.string().max(200, "External ID is too long.").optional().nullable(),
   })
   .strict()
   .refine(
@@ -71,6 +72,7 @@ export const TRADE_ALLOWED_KEYS = [
   "fees",
   "setup",
   "notes",
+  "external_id",
 ] as const
 
 export function isAllowedTradeKey(key: string): boolean {

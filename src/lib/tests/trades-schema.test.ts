@@ -140,5 +140,5 @@ describe("TRADE_ALLOWED_KEYS / isAllowedTradeKey", () => {
     expect(isAllowedTradeKey("foo")).toBe(false)
     expect(isAllowedTradeKey("pnl")).toBe(false)
   })
-  it("TRADE_ALLOWED_KEYS has 12 entries", () => expect(TRADE_ALLOWED_KEYS).toHaveLength(12))
+  it("TRADE_ALLOWED_KEYS has 13 entries", () => expect(TRADE_ALLOWED_KEYS).toHaveLength(13))
 })

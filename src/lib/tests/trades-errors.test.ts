@@ -29,7 +29,7 @@ describe("mapTradeError", () => {
     expect(mapTradeError({ message: "error TR004 here" })).toBe("That account or trade could not be found.")
   })
   it("TR003/TR006 graceful", () => {
-    expect(mapTradeError("TR003")).toBe("This trade was changed. Reload to see the latest version.")
+    expect(mapTradeError("TR003")).toBe("This trade changed elsewhere. Reload it and try again.")
     expect(mapTradeError("TR006")).toBe("This trade is in the wrong state.")
   })
   it("unknown code generic", () => {

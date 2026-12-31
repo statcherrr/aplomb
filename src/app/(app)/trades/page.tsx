@@ -7,8 +7,18 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetClose } from "@/components/ui/sheet"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { createClient } from "@/lib/supabase/client"
-import { createTradeAction, type TradeRow } from "@/lib/trades/actions"
+import { createTradeAction, updateTradeAction, deleteTradeAction, restoreTradeAction, type TradeRow } from "@/lib/trades/actions"
 import { tradeSchema, sizeLabelFor, ASSET_CLASSES, SIDES } from "@/lib/trades/schema"
 import { mapZodIssuesToFieldErrors } from "@/lib/trades/errors"
 import { localToIso } from "@/lib/trades/timezone"
@@ -47,9 +57,11 @@ export default function TradesPage() {
   const [filterStatus, setFilterStatus] = useState("")
   const [filterFrom, setFilterFrom] = useState("")
   const [filterTo, setFilterTo] = useState("")
+  const [showDeleted, setShowDeleted] = useState(false)
 
-  // add sheet
+  // add/edit sheet
   const [sheetOpen, setSheetOpen] = useState(false)
+  const [editingTrade, setEditingTrade] = useState<TradeRow | null>(null)
   const [assetClass, setAssetClass] = useState<"futures" | "forex" | "equities">("futures")
   const [symbol, setSymbol] = useState("")
   const [side, setSide] = useState<"long" | "short">("long")
@@ -64,27 +76,31 @@ export default function TradesPage() {
   const [notes, setNotes] = useState("")
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
+  const [reloadNeeded, setReloadNeeded] = useState(false)
   const submittingRef = useRef(false)
 
   // detail drawer
   const [detailOpen, setDetailOpen] = useState(false)
   const [selectedTrade, setSelectedTrade] = useState<TradeRow | null>(null)
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
 
   const selectedAccountId = rawAccountId || (accounts.length > 0 ? accounts[0].id : undefined)
   const showAccountSelector = accounts.length > 1
   const tz = profile?.timezone ?? "UTC"
 
-  const hasActiveFilters = Boolean(filterSymbol || filterSide || filterAssetClass || filterStatus || filterFrom || filterTo)
+  const hasActiveFilters = Boolean(filterSymbol || filterSide || filterAssetClass || filterStatus || filterFrom || filterTo || showDeleted)
 
   // Every list request takes a number; only the latest may write state.
   const requestSeq = useRef(0)
 
   const loadTrades = useCallback(async (accountId: string, currentOffset: number, append: boolean, filters: {
-    symbol: string; side: string; assetClass: string; status: string; from: string; to: string
+    symbol: string; side: string; assetClass: string; status: string; from: string; to: string; showDeleted: boolean
   }) => {
     const seq = ++requestSeq.current
     const supabase = createClient()
-    let q = supabase.from("trades").select("*").eq("account_id", accountId).is("deleted_at", null)
+    let q = supabase.from("trades").select("*").eq("account_id", accountId)
+    if (filters.showDeleted) q = q.not("deleted_at", "is", null)
+    else q = q.is("deleted_at", null)
     if (filters.symbol.trim()) q = q.ilike("symbol", filters.symbol.trim())
     if (filters.side) q = q.eq("side", filters.side)
     if (filters.assetClass) q = q.eq("asset_class", filters.assetClass)
@@ -123,7 +139,6 @@ export default function TradesPage() {
       if (acctError) { setError("Something went wrong. Try again."); setLoading(false); return }
       const accts = (accountData as Account[]) ?? []
       setAccounts(accts)
-      // instruments
       const { data: instrData } = await supabase.from("instruments").select("*").order("symbol")
       setInstruments((instrData as Instrument[]) ?? [])
       if (!rawAccountId && accts.length === 0) setLoading(false)
@@ -143,10 +158,10 @@ export default function TradesPage() {
   useEffect(() => {
     if (!ready || !selectedAccountId) return
     const t = setTimeout(() => {
-      void loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo })
+      void loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo, showDeleted })
     }, filterSymbol ? 300 : 0)
     return () => clearTimeout(t)
-  }, [ready, selectedAccountId, filterSymbol, filterSide, filterAssetClass, filterStatus, filterFrom, filterTo, loadTrades])
+  }, [ready, selectedAccountId, filterSymbol, filterSide, filterAssetClass, filterStatus, filterFrom, filterTo, showDeleted, loadTrades])
 
   const handleAccountChange = (val: string | null) => {
     if (val) router.push(`?account=${val}`)
@@ -155,7 +170,7 @@ export default function TradesPage() {
   const handleLoadMore = async () => {
     if (!selectedAccountId || loadingMore) return
     setLoadingMore(true)
-    await loadTrades(selectedAccountId, offset + PAGE_SIZE, true, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo })
+    await loadTrades(selectedAccountId, offset + PAGE_SIZE, true, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo, showDeleted })
     setLoadingMore(false)
   }
 
@@ -166,9 +181,29 @@ export default function TradesPage() {
     setFilterStatus("")
     setFilterFrom("")
     setFilterTo("")
+    setShowDeleted(false)
+  }
+
+  const populateFormFromTrade = (t: TradeRow) => {
+    setAssetClass(t.asset_class as "futures" | "forex" | "equities")
+    setSymbol(t.symbol)
+    setSide(t.side as "long" | "short")
+    setSize(String(t.size))
+    setEntryTime(isoToLocalInput(t.entry_time, tz))
+    setEntryPrice(String(t.entry_price))
+    setExitTime(t.exit_time ? isoToLocalInput(t.exit_time, tz) : "")
+    setExitPrice(t.exit_price !== null ? String(t.exit_price) : "")
+    setStopPrice(t.stop_price !== null ? String(t.stop_price) : "")
+    setFees(String(t.fees))
+    setSetup(t.setup ?? "")
+    setNotes(t.notes ?? "")
+    setFieldErrors({})
+    setFormError(null)
+    setReloadNeeded(false)
   }
 
   const openAddSheet = () => {
+    setEditingTrade(null)
     setAssetClass("futures")
     setSymbol("")
     setSide("long")
@@ -183,40 +218,49 @@ export default function TradesPage() {
     setNotes("")
     setFieldErrors({})
     setFormError(null)
+    setReloadNeeded(false)
+    setSheetOpen(true)
+  }
+
+  const openEditSheet = (t: TradeRow) => {
+    setEditingTrade(t)
+    populateFormFromTrade(t)
     setSheetOpen(true)
   }
 
   const instrumentsForClass = instruments.filter((i) => i.asset_class === assetClass)
 
-  const handleSubmit = async () => {
-    if (!selectedAccountId) return
-    if (pending || submittingRef.current) return
-    submittingRef.current = true
-    setPending(true)
-    setStatusMessage(null)
-    setFieldErrors({})
-    setFormError(null)
-
-    // Convert times
+  const convertTimes = (): { entryIso?: string; exitIso?: string; error?: boolean } => {
     let entryIso: string | undefined
     let exitIso: string | undefined
     try {
-      if (entryTime.trim()) entryIso = localToIso(entryTime.trim(), tz)
+      if (entryTime.trim()) {
+        if (editingTrade && entryTime.trim() === isoToLocalInput(editingTrade.entry_time, tz)) {
+          entryIso = editingTrade.entry_time
+        } else {
+          entryIso = localToIso(entryTime.trim(), tz)
+        }
+      }
     } catch {
       setFieldErrors((prev) => ({ ...prev, entry_time: "Enter a valid date and time." }))
-      setPending(false)
-      submittingRef.current = false
-      return
+      return { error: true }
     }
     try {
-      if (exitTime.trim()) exitIso = localToIso(exitTime.trim(), tz)
+      if (exitTime.trim()) {
+        if (editingTrade && editingTrade.exit_time && exitTime.trim() === isoToLocalInput(editingTrade.exit_time, tz)) {
+          exitIso = editingTrade.exit_time
+        } else {
+          exitIso = localToIso(exitTime.trim(), tz)
+        }
+      }
     } catch {
       setFieldErrors((prev) => ({ ...prev, exit_time: "Enter a valid date and time." }))
-      setPending(false)
-      submittingRef.current = false
-      return
+      return { error: true }
     }
+    return { entryIso, exitIso }
+  }
 
+  const buildTrade = (entryIso?: string, exitIso?: string): Record<string, unknown> => {
     const trade: Record<string, unknown> = {
       asset_class: assetClass,
       symbol: symbol.trim(),
@@ -231,6 +275,28 @@ export default function TradesPage() {
     if (fees !== "") trade.fees = Number(fees)
     if (setup.trim()) trade.setup = setup.trim()
     if (notes.trim()) trade.notes = notes.trim()
+    if (editingTrade) trade.external_id = editingTrade.external_id
+    return trade
+  }
+
+  const handleSubmit = async () => {
+    if (!selectedAccountId) return
+    if (pending || submittingRef.current) return
+    submittingRef.current = true
+    setPending(true)
+    setStatusMessage(null)
+    setFieldErrors({})
+    setFormError(null)
+    setReloadNeeded(false)
+
+    const conv = convertTimes()
+    if (conv.error) {
+      setPending(false)
+      submittingRef.current = false
+      return
+    }
+
+    const trade = buildTrade(conv.entryIso, conv.exitIso)
 
     const parsed = tradeSchema.safeParse(trade)
     if (!parsed.success) {
@@ -245,12 +311,111 @@ export default function TradesPage() {
       const result = await createTradeAction(selectedAccountId, parsed.data as Record<string, unknown>)
       if (result.ok) {
         setSheetOpen(false)
-        await loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo })
+        await loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo, showDeleted })
       } else {
         if (result.fieldErrors && Object.keys(result.fieldErrors).length > 0) {
           setFieldErrors(result.fieldErrors)
         }
         setFormError(result.error)
+        setStatusMessage(result.error)
+        if (result.error && (result.error.includes("changed") || result.error.includes("wrong state"))) setReloadNeeded(true)
+      }
+    } catch {
+      setStatusMessage("Something went wrong. Try again.")
+    } finally {
+      setPending(false)
+      submittingRef.current = false
+    }
+  }
+
+  const handleUpdate = async () => {
+    if (!selectedAccountId || !editingTrade) return
+    if (pending || submittingRef.current) return
+    submittingRef.current = true
+    setPending(true)
+    setStatusMessage(null)
+    setFieldErrors({})
+    setFormError(null)
+    setReloadNeeded(false)
+
+    const conv = convertTimes()
+    if (conv.error) {
+      setPending(false)
+      submittingRef.current = false
+      return
+    }
+
+    const trade = buildTrade(conv.entryIso, conv.exitIso)
+
+    const parsed = tradeSchema.safeParse(trade)
+    if (!parsed.success) {
+      setFieldErrors(mapZodIssuesToFieldErrors(parsed.error.issues))
+      setFormError("Check the trade values and try again.")
+      setPending(false)
+      submittingRef.current = false
+      return
+    }
+
+    try {
+      const result = await updateTradeAction(editingTrade.id, editingTrade.revision, parsed.data as Record<string, unknown>)
+      if (result.ok) {
+        setSheetOpen(false)
+        setEditingTrade(null)
+        setSelectedTrade(result.data)
+        await loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo, showDeleted })
+      } else {
+        if (result.fieldErrors && Object.keys(result.fieldErrors).length > 0) {
+          setFieldErrors(result.fieldErrors)
+        }
+        setFormError(result.error)
+        setStatusMessage(result.error)
+        if (result.error && (result.error.includes("changed") || result.error.includes("wrong state"))) setReloadNeeded(true)
+      }
+    } catch {
+      setStatusMessage("Something went wrong. Try again.")
+    } finally {
+      setPending(false)
+      submittingRef.current = false
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!selectedTrade) return
+    if (pending || submittingRef.current) return
+    submittingRef.current = true
+    setPending(true)
+    setStatusMessage(null)
+    try {
+      const result = await deleteTradeAction(selectedTrade.id, selectedTrade.revision)
+      if (result.ok) {
+        setDeleteDialogOpen(false)
+        setDetailOpen(false)
+        setSelectedTrade(null)
+        await loadTrades(selectedAccountId!, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo, showDeleted })
+      } else {
+        setStatusMessage(result.error)
+        if (result.error && (result.error.includes("changed") || result.error.includes("wrong state"))) setReloadNeeded(true)
+      }
+    } catch {
+      setStatusMessage("Something went wrong. Try again.")
+    } finally {
+      setPending(false)
+      submittingRef.current = false
+    }
+  }
+
+  const handleRestore = async () => {
+    if (!selectedTrade) return
+    if (pending || submittingRef.current) return
+    submittingRef.current = true
+    setPending(true)
+    setStatusMessage(null)
+    try {
+      const result = await restoreTradeAction(selectedTrade.id, selectedTrade.revision)
+      if (result.ok) {
+        setSelectedTrade(result.data)
+        await loadTrades(selectedAccountId!, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo, showDeleted })
+      } else {
         setStatusMessage(result.error)
       }
     } catch {
@@ -261,11 +426,36 @@ export default function TradesPage() {
     }
   }
 
+  const handleReload = async () => {
+    if (!selectedAccountId) return
+    setReloadNeeded(false)
+    setFormError(null)
+    setStatusMessage(null)
+    await loadTrades(selectedAccountId, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo, showDeleted })
+    if (editingTrade) {
+      try {
+        const supabase = createClient()
+        const { data } = await supabase.from("trades").select("*").eq("id", editingTrade.id).maybeSingle()
+        if (data) {
+          const t = data as TradeRow
+          setEditingTrade(t)
+          setSelectedTrade(t)
+          populateFormFromTrade(t)
+        }
+      } catch { /* ignore */ }
+    } else if (selectedTrade) {
+      try {
+        const supabase = createClient()
+        const { data } = await supabase.from("trades").select("*").eq("id", selectedTrade.id).maybeSingle()
+        if (data) setSelectedTrade(data as TradeRow)
+      } catch { /* ignore */ }
+    }
+  }
+
   const handleRowClick = (t: TradeRow) => {
     setSelectedTrade(t)
     setDetailOpen(true)
   }
-
 
   const fmtDate = (iso: string) => {
     try {
@@ -327,6 +517,9 @@ export default function TradesPage() {
       {statusMessage && (
         <div className="flex items-center gap-2">
           <p className="text-text text-sm border-l-2 border-border-strong bg-surface-2 px-3 py-2" role="alert">Error: {statusMessage}</p>
+          {reloadNeeded && (
+            <Button variant="outline" size="sm" onClick={() => void handleReload()}>Reload</Button>
+          )}
         </div>
       )}
 
@@ -360,6 +553,13 @@ export default function TradesPage() {
         </Select>
         <Input aria-label="From date" type="date" value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} />
         <Input aria-label="To date" type="date" value={filterTo} onChange={(e) => setFilterTo(e.target.value)} />
+      </div>
+      <div className="flex items-center gap-2">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" aria-label="Show deleted" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} />
+          Show deleted
+        </label>
+        <Button variant="outline" size="sm" onClick={() => setShowDeleted((v) => !v)}>Show deleted</Button>
       </div>
 
       {trades.length === 0 ? (
@@ -420,15 +620,22 @@ export default function TradesPage() {
         </div>
       )}
 
-      {/* Add trade sheet */}
+      {/* Add/Edit trade sheet */}
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent side="right">
           <SheetHeader>
-            <SheetTitle>Add trade</SheetTitle>
+            <SheetTitle>{editingTrade ? "Edit trade" : "Add trade"}</SheetTitle>
             <SheetClose />
           </SheetHeader>
           <div className="space-y-4 p-4">
-            {formError && <FieldError id="trade-form-error" message={formError} />}
+            {formError && (
+              <div className="flex items-center gap-2">
+                <FieldError id="trade-form-error" message={formError} />
+                {reloadNeeded && (
+                  <Button variant="outline" size="sm" onClick={() => void handleReload()}>Reload</Button>
+                )}
+              </div>
+            )}
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Asset class</label>
               <Select value={assetClass} onValueChange={(v) => { if (v) { setAssetClass(v as "futures" | "forex" | "equities"); setSymbol("") } }}>
@@ -468,7 +675,7 @@ export default function TradesPage() {
             </div>
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Entry time ({tz})</label>
-              <Input aria-label="Entry time" type="datetime-local" value={entryTime} onChange={(e) => setEntryTime(e.target.value)} aria-invalid={Boolean(fieldErrors.entry_time)} aria-describedby={fieldErrors.entry_time ? "trade-entry-time-error" : undefined} />
+              <Input aria-label="Entry time" type="datetime-local" step="1" value={entryTime} onChange={(e) => setEntryTime(e.target.value)} aria-invalid={Boolean(fieldErrors.entry_time)} aria-describedby={fieldErrors.entry_time ? "trade-entry-time-error" : undefined} />
               {fieldErrors.entry_time && <FieldError id="trade-entry-time-error" message={fieldErrors.entry_time} />}
             </div>
             <div className="space-y-2">
@@ -478,7 +685,7 @@ export default function TradesPage() {
             </div>
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Exit time ({tz}, optional)</label>
-              <Input aria-label="Exit time" type="datetime-local" value={exitTime} onChange={(e) => setExitTime(e.target.value)} aria-invalid={Boolean(fieldErrors.exit_time)} aria-describedby={fieldErrors.exit_time ? "trade-exit-time-error" : undefined} />
+              <Input aria-label="Exit time" type="datetime-local" step="1" value={exitTime} onChange={(e) => setExitTime(e.target.value)} aria-invalid={Boolean(fieldErrors.exit_time)} aria-describedby={fieldErrors.exit_time ? "trade-exit-time-error" : undefined} />
               {fieldErrors.exit_time && <FieldError id="trade-exit-time-error" message={fieldErrors.exit_time} />}
             </div>
             <div className="space-y-2">
@@ -506,7 +713,7 @@ export default function TradesPage() {
             </div>
           </div>
           <SheetFooter>
-            <Button type="button" disabled={pending} onClick={() => void handleSubmit()}>
+            <Button type="button" disabled={pending} onClick={() => void (editingTrade ? handleUpdate() : handleSubmit())}>
               {pending ? "Saving..." : "Save trade"}
             </Button>
             <Button variant="outline" onClick={() => setSheetOpen(false)} disabled={pending}>Cancel</Button>
@@ -538,10 +745,34 @@ export default function TradesPage() {
               {selectedTrade.setup && <div className="flex justify-between"><span className="text-muted">Setup</span><span>{selectedTrade.setup}</span></div>}
               {selectedTrade.notes && <div className="text-sm"><span className="text-muted">Notes: </span>{selectedTrade.notes}</div>}
               <div className="flex justify-between"><span className="text-muted">Created</span><span className="font-geist-mono text-xs">{new Date(selectedTrade.created_at).toLocaleString()}</span></div>
+              <div className="flex gap-2 pt-2">
+                {selectedTrade.deleted_at ? (
+                  <Button variant="outline" disabled={pending} onClick={() => void handleRestore()}>Restore</Button>
+                ) : (
+                  <>
+                    <Button variant="outline" disabled={pending} onClick={() => { openEditSheet(selectedTrade); setDetailOpen(false) }}>Edit</Button>
+                    <Button variant="outline" disabled={pending} onClick={() => setDeleteDialogOpen(true)}>Delete trade</Button>
+                  </>
+                )}
+              </div>
             </div>
           )}
         </SheetContent>
       </Sheet>
+
+      {/* Delete confirmation dialog */}
+      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete trade?</AlertDialogTitle>
+            <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={pending} onClick={() => void handleDelete()}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <footer className="mt-4 text-xs text-muted-foreground">
         Trades are yours. Aplomb does not recommend trade values.
@@ -557,4 +788,23 @@ function FieldError({ id, message }: { id: string; message?: string }) {
       Error: {message}
     </p>
   )
+}
+
+function isoToLocalInput(iso: string, tz: string): string {
+  const d = new Date(iso)
+  const dtf = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  })
+  const parts = dtf.formatToParts(d)
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00"
+  let hour = get("hour")
+  if (hour === "24") hour = "00"
+  return `${get("year")}-${get("month")}-${get("day")}T${hour}:${get("minute")}:${get("second")}`
 }
