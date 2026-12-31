@@ -519,6 +519,7 @@ export default function TradesPage() {
             </div>
           )}
           <Button variant="outline" onClick={openAddSheet}>Add trade</Button>
+          <Button variant="outline" onClick={() => router.push("/trades/import")}>Import CSV</Button>
         </div>
       </header>
 
