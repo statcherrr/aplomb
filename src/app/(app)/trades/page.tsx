@@ -291,6 +291,7 @@ export default function TradesPage() {
 
     const conv = convertTimes()
     if (conv.error) {
+      setFormError("Check the entry and exit times, then try again.")
       setPending(false)
       submittingRef.current = false
       return
@@ -321,6 +322,7 @@ export default function TradesPage() {
         if (result.error && (result.error.includes("changed") || result.error.includes("wrong state"))) setReloadNeeded(true)
       }
     } catch {
+      setFormError("Something went wrong. Try again.")
       setStatusMessage("Something went wrong. Try again.")
     } finally {
       setPending(false)
@@ -340,6 +342,7 @@ export default function TradesPage() {
 
     const conv = convertTimes()
     if (conv.error) {
+      setFormError("Check the entry and exit times, then try again.")
       setPending(false)
       submittingRef.current = false
       return
@@ -372,6 +375,7 @@ export default function TradesPage() {
         if (result.error && (result.error.includes("changed") || result.error.includes("wrong state"))) setReloadNeeded(true)
       }
     } catch {
+      setFormError("Something went wrong. Try again.")
       setStatusMessage("Something went wrong. Try again.")
     } finally {
       setPending(false)
@@ -393,6 +397,7 @@ export default function TradesPage() {
         setSelectedTrade(null)
         await loadTrades(selectedAccountId!, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo, showDeleted })
       } else {
+        setDeleteDialogOpen(false)
         setStatusMessage(result.error)
         if (result.error && (result.error.includes("changed") || result.error.includes("wrong state"))) setReloadNeeded(true)
       }
@@ -417,6 +422,7 @@ export default function TradesPage() {
         await loadTrades(selectedAccountId!, 0, false, { symbol: filterSymbol, side: filterSide, assetClass: filterAssetClass, status: filterStatus, from: filterFrom, to: filterTo, showDeleted })
       } else {
         setStatusMessage(result.error)
+        if (result.error && (result.error.includes("changed") || result.error.includes("wrong state"))) setReloadNeeded(true)
       }
     } catch {
       setStatusMessage("Something went wrong. Try again.")
@@ -453,6 +459,8 @@ export default function TradesPage() {
   }
 
   const handleRowClick = (t: TradeRow) => {
+    setStatusMessage(null)
+    setReloadNeeded(false)
     setSelectedTrade(t)
     setDetailOpen(true)
   }
@@ -514,7 +522,7 @@ export default function TradesPage() {
         </div>
       </header>
 
-      {statusMessage && (
+      {statusMessage && !detailOpen && !sheetOpen && (
         <div className="flex items-center gap-2">
           <p className="text-text text-sm border-l-2 border-border-strong bg-surface-2 px-3 py-2" role="alert">Error: {statusMessage}</p>
           {reloadNeeded && (
@@ -559,7 +567,6 @@ export default function TradesPage() {
           <input type="checkbox" aria-label="Show deleted" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} />
           Show deleted
         </label>
-        <Button variant="outline" size="sm" onClick={() => setShowDeleted((v) => !v)}>Show deleted</Button>
       </div>
 
       {trades.length === 0 ? (
@@ -628,14 +635,6 @@ export default function TradesPage() {
             <SheetClose />
           </SheetHeader>
           <div className="space-y-4 p-4">
-            {formError && (
-              <div className="flex items-center gap-2">
-                <FieldError id="trade-form-error" message={formError} />
-                {reloadNeeded && (
-                  <Button variant="outline" size="sm" onClick={() => void handleReload()}>Reload</Button>
-                )}
-              </div>
-            )}
             <div className="space-y-2">
               <label className="block text-sm text-muted-foreground mb-1">Asset class</label>
               <Select value={assetClass} onValueChange={(v) => { if (v) { setAssetClass(v as "futures" | "forex" | "equities"); setSymbol("") } }}>
@@ -712,6 +711,14 @@ export default function TradesPage() {
               <textarea aria-label="Notes" className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
           </div>
+            {formError && (
+              <div className="flex items-center gap-2">
+                <FieldError id="trade-form-error" message={formError} />
+                {reloadNeeded && (
+                  <Button variant="outline" size="sm" onClick={() => void handleReload()}>Reload</Button>
+                )}
+              </div>
+            )}
           <SheetFooter>
             <Button type="button" disabled={pending} onClick={() => void (editingTrade ? handleUpdate() : handleSubmit())}>
               {pending ? "Saving..." : "Save trade"}
@@ -745,6 +752,14 @@ export default function TradesPage() {
               {selectedTrade.setup && <div className="flex justify-between"><span className="text-muted">Setup</span><span>{selectedTrade.setup}</span></div>}
               {selectedTrade.notes && <div className="text-sm"><span className="text-muted">Notes: </span>{selectedTrade.notes}</div>}
               <div className="flex justify-between"><span className="text-muted">Created</span><span className="font-geist-mono text-xs">{new Date(selectedTrade.created_at).toLocaleString()}</span></div>
+              {statusMessage && (
+                <div className="flex items-center gap-2">
+                  <FieldError id="trade-action-error" message={statusMessage} />
+                  {reloadNeeded && (
+                    <Button variant="outline" size="sm" onClick={() => void handleReload()}>Reload</Button>
+                  )}
+                </div>
+              )}
               <div className="flex gap-2 pt-2">
                 {selectedTrade.deleted_at ? (
                   <Button variant="outline" disabled={pending} onClick={() => void handleRestore()}>Restore</Button>
@@ -765,7 +780,7 @@ export default function TradesPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete trade?</AlertDialogTitle>
-            <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
+            <AlertDialogDescription>You can restore it later from Show deleted.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

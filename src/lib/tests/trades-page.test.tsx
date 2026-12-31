@@ -3,14 +3,19 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import TradesPage from "@/app/(app)/trades/page"
-import { createTradeAction } from "@/lib/trades/actions"
+import { createTradeAction, updateTradeAction, deleteTradeAction, restoreTradeAction } from "@/lib/trades/actions"
 
 vi.mock("next/navigation", () => {
   const router = { push: vi.fn(), replace: vi.fn() }
   const params = new URLSearchParams()
   return { useRouter: () => router, useSearchParams: () => params }
 })
-vi.mock("@/lib/trades/actions", () => ({ createTradeAction: vi.fn() }))
+vi.mock("@/lib/trades/actions", () => ({
+  createTradeAction: vi.fn(),
+  updateTradeAction: vi.fn(),
+  deleteTradeAction: vi.fn(),
+  restoreTradeAction: vi.fn(),
+}))
 
 type Call = [string, ...unknown[]]
 type Result = { data: unknown; error?: unknown }
@@ -75,7 +80,7 @@ async function pick(user: ReturnType<typeof userEvent.setup>, name: string, opti
 
 beforeEach(() => {
   db.queries.length = 0
-  vi.mocked(createTradeAction).mockReset()
+  for (const a of [createTradeAction, updateTradeAction, deleteTradeAction, restoreTradeAction]) vi.mocked(a).mockReset()
 })
 
 describe("Add trade form", () => {
@@ -173,5 +178,112 @@ describe("Filters", () => {
     await act(async () => pending[0]({ data: [trade({ id: "old", symbol: "OLDER" })] }))
     expect(screen.getByRole("button", { name: /NEWER/ })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /OLDER/ })).not.toBeInTheDocument()
+  })
+})
+
+describe("Edit, delete, restore", () => {
+  const closed = (over: Record<string, unknown> = {}) =>
+    trade({
+      revision: 3, external_id: "broker-9", entry_time: "2026-01-05T14:30:17+00:00",
+      exit_time: "2026-01-05T15:00:42+00:00", exit_price: 5010, stop_price: 4990, pnl: 1000, r_multiple: 1,
+      setup: "Open drive", deleted_at: null, ...over,
+    })
+  const ok = { ok: true as const, data: closed() as never }
+  const fail = (error: string) => ({ ok: false as const, error, fieldErrors: {} })
+  const stale = "This trade changed elsewhere. Reload it and try again."
+
+  async function openDrawer(row = closed()) {
+    const user = await renderPage([row])
+    await user.click(await screen.findByRole("button", { name: /ES/ }))
+    return user
+  }
+
+  it("sends the whole trade with its revision, external id and untouched times", async () => {
+    vi.mocked(updateTradeAction).mockResolvedValue(ok)
+    const user = await openDrawer()
+    await user.click(screen.getByRole("button", { name: "Edit" }))
+    fireEvent.change(screen.getByLabelText("Exit price"), { target: { value: "5020" } })
+    fireEvent.change(screen.getByLabelText("Setup"), { target: { value: "" } })
+    await user.click(screen.getByRole("button", { name: "Save trade" }))
+    expect(updateTradeAction).toHaveBeenCalledWith("t1", 3, {
+      asset_class: "futures", symbol: "ES", side: "long", size: 2,
+      entry_time: "2026-01-05T14:30:17+00:00", entry_price: 5000,
+      exit_time: "2026-01-05T15:00:42+00:00", exit_price: 5020,
+      stop_price: 4990, fees: 0, external_id: "broker-9",
+    })
+    expect(createTradeAction).not.toHaveBeenCalled()
+  })
+
+  it("asks before deleting, and cancel sends nothing", async () => {
+    vi.mocked(deleteTradeAction).mockResolvedValue(ok)
+    const user = await openDrawer()
+    await user.click(screen.getByRole("button", { name: "Delete trade" }))
+    expect(screen.getByText(/restore it later/)).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Cancel" }))
+    expect(deleteTradeAction).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Delete trade" }))
+    await user.click(await screen.findByRole("button", { name: "Delete" }))
+    expect(deleteTradeAction).toHaveBeenCalledWith("t1", 3)
+  })
+
+  it("lists deleted trades and restores one", async () => {
+    vi.mocked(restoreTradeAction).mockResolvedValue(ok)
+    const user = await renderPage([closed({ deleted_at: "2026-01-06T00:00:00Z" })])
+    await user.click(screen.getByRole("checkbox", { name: "Show deleted" }))
+    await waitFor(() => expect(lastQuery()).toContainEqual(["not", "deleted_at", "is", null]))
+    await user.click(await screen.findByRole("button", { name: /ES/ }))
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Restore" }))
+    expect(restoreTradeAction).toHaveBeenCalledWith("t1", 3)
+  })
+
+  it("shows a stale delete inside the drawer with Reload", async () => {
+    vi.mocked(deleteTradeAction).mockResolvedValue(fail(stale))
+    const user = await openDrawer()
+    await user.click(screen.getByRole("button", { name: "Delete trade" }))
+    await user.click(await screen.findByRole("button", { name: "Delete" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(stale)
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument()
+  })
+
+  it("shows a stale edit in the form, and Reload refills it", async () => {
+    vi.mocked(updateTradeAction).mockResolvedValue(fail(stale))
+    const user = await openDrawer()
+    await user.click(screen.getByRole("button", { name: "Edit" }))
+    await user.click(screen.getByRole("button", { name: "Save trade" }))
+    expect(await screen.findByText(new RegExp(stale))).toBeInTheDocument()
+    // The single-row reload returns an object, the list reload an array.
+    db.respond = async (calls) => {
+      const fresh = closed({ revision: 4, exit_price: 5033 })
+      return { data: calls.some(([m]) => m === "maybeSingle") ? fresh : [fresh] }
+    }
+    await user.click(screen.getByRole("button", { name: "Reload" }))
+    await waitFor(() => expect(screen.getByLabelText("Exit price")).toHaveValue(5033))
+  })
+
+  it("says so beside Save when the request itself fails", async () => {
+    vi.mocked(updateTradeAction).mockRejectedValue(new Error("network"))
+    const user = await openDrawer()
+    await user.click(screen.getByRole("button", { name: "Edit" }))
+    const save = screen.getByRole("button", { name: "Save trade" })
+    await user.click(save)
+    const alert = await screen.findByText(/Something went wrong/, { selector: "#trade-form-error" })
+    expect(screen.getByLabelText("Notes").compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(alert.compareDocumentPosition(save)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
+  it.each(["save", "delete", "restore"])("%s sends once on a double click", async (kind) => {
+    const never = new Promise<never>(() => {})
+    const action = { save: updateTradeAction, delete: deleteTradeAction, restore: restoreTradeAction }[kind]!
+    vi.mocked(action).mockReturnValue(never)
+    const user = await openDrawer(closed(kind === "restore" ? { deleted_at: "2026-01-06T00:00:00Z" } : {}))
+    if (kind === "save") await user.click(screen.getByRole("button", { name: "Edit" }))
+    if (kind === "delete") await user.click(screen.getByRole("button", { name: "Delete trade" }))
+    const button = await screen.findByRole("button", { name: { save: "Save trade", delete: "Delete", restore: "Restore" }[kind]! })
+    act(() => {
+      button.click()
+      button.click()
+    })
+    expect(action).toHaveBeenCalledTimes(1)
   })
 })
