@@ -1,0 +1,7 @@
+Execution ID,Instrument,Market Position,Entry Time,Exit Time,Filled Qty,Entry Avg Price,Exit Avg Price,Profit Currency,Commission Currency,Execution Type,Account
+SIM-NT-2001,NQ 03-27,Long,2026-12-01 09:31:08,2026-12-01 09:39:44,1,21375.5,21391.0,310.0,2.4,Entry/Exit,Simulated
+SIM-NT-2002,ES 03-27,Short,2026-12-02 10:14:19,2026-12-02 10:27:02,2,6068.0,6063.25,475.0,4.8,Entry/Exit,Simulated
+SIM-NT-2003,MNQ 03-27,Long,2026-12-05 08:48:56,2026-12-05 08:53:21,2,21610.25,21602.75,-60.0,2.4,Entry/Exit,Simulated
+SIM-NT-2004,NQ 03-27,Short,2026-12-07 11:02:14,2026-12-07 11:16:33,1,21742.0,21719.5,450.0,2.4,Entry/Exit,Simulated
+SIM-NT-2005,ES 03-27,Long,2026-12-10 09:57:41,2026-12-10 10:09:18,1,6102.5,6110.0,375.0,2.4,Entry/Exit,Simulated
+SIM-NT-2006,MNQ 03-27,Short,2026-12-12 13:20:05,2026-12-12 13:34:49,3,22105.0,22116.25,-67.5,3.6,Entry/Exit,Simulated

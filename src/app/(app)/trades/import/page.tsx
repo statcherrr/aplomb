@@ -232,6 +232,7 @@ export default function ImportPage() {
       selectedAccount?.currency ?? "USD",
       instruments,
       [],
+      defaultAssetClass || null,
     )
 
     setPreview(result)

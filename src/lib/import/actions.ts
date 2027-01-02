@@ -42,12 +42,20 @@ export async function csvImportAction(
 
   const instruments = (instData as Array<{ id: string; asset_class: string; symbol: string; point_value: number; currency: string }>) || []
 
+  const { data: tradeData } = await supabase
+    .from("trades")
+    .select("external_id")
+    .eq("account_id", accountId)
+
+  const existingTrades = (tradeData as Array<{ external_id: string | null }>) || []
+
   const result = processImport(
     text,
     {},
     timeZone,
-    accountId,
+    "USD",
     instruments,
+    existingTrades,
   )
 
   return { ok: true, data: result }

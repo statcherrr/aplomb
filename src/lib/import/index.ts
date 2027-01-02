@@ -1,4 +1,5 @@
 import Papa from "papaparse"
+import { tradeSchema } from "@/lib/trades/schema"
 
 export const IMPORT_FIELDS = [
   "symbol",
@@ -142,34 +143,43 @@ export function suggestMappings(headers: string[]): ColumnMapping {
   const mapping: ColumnMapping = {}
   const lower = headers.map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ""))
 
-  const matchers: Record<ImportField, string[]> = {
-    symbol: ["symbol", "ticker", "instrument", "contract"],
-    side: ["side", "action", "direction", "type", "buysell"],
-    size: ["size", "qty", "quantity", "contracts", "volume", "lots"],
-    entry_time: ["entrytime", "entrydate", "opentime", "opendate", "entry", "starttime", "time", "datetime"],
-    entry_price: ["entryprice", "openprice", "entry", "price", "avgprice"],
-    exit_time: ["exittime", "exitdate", "closetime", "closedate", "exit"],
-    exit_price: ["exitprice", "closeprice"],
+  const fieldMatchers: Record<ImportField, string[]> = {
+    symbol: ["symbol", "ticker", "instrument", "contract", "market"],
+    side: ["side", "action", "direction", "type", "buysell", "position", "marketposition"],
+    size: ["size", "qty", "quantity", "contracts", "volume", "lots", "filledqty"],
+    entry_time: ["entrytime", "entrydate", "opentime", "opendate", "entry", "starttime", "opendatetime", "openedat", "opened"],
+    exit_time: ["exittime", "exitdate", "closetime", "closedate", "exit", "closedatetime", "closedat", "closed"],
+    entry_price: ["entryprice", "openprice", "entry", "price", "avgprice", "avgentryprice", "entryavgprice"],
+    exit_price: ["exitprice", "closeprice", "avgexitprice", "exitavgprice"],
     stop_price: ["stop", "stopprice", "stoploss", "sl"],
     fees: ["fees", "commission", "costs", "cost"],
-    trade_id: ["tradeid", "id", "externalid", "orderid", "execid"],
-    file_pnl: ["pnl", "profit", "profitloss", "netpnl", "realizedpnl", "pl"],
-    asset_class: ["assetclass", "asset", "class", "market", "instrumenttype"],
+    trade_id: ["tradeid", "id", "externalid", "orderid", "execid", "executionid", "deal"],
+    file_pnl: ["pnl", "profit", "profitloss", "netpnl", "realizedpnl", "pl", "grosspnl", "grosspnlnusd", "grosspnlusd"],
+    asset_class: ["assetclass", "asset", "class", "instrumenttype"],
   }
 
   for (let i = 0; i < headers.length; i++) {
     const h = lower[i]
-    let matched: ImportField | null = null
+    let bestField: ImportField | null = null
+    let bestLen = -1
+
     for (const field of IMPORT_FIELDS) {
-      if (matchers[field].includes(h)) {
-        matched = field
-        break
+      const matchers = fieldMatchers[field]
+      if (!matchers) continue
+      for (const m of matchers) {
+        if (h === m || h.includes(m)) {
+          if (m.length > bestLen) {
+            bestLen = m.length
+            bestField = field
+          }
+        }
       }
     }
-    mapping[headers[i]] = matched
+
+    mapping[headers[i]] = bestField
   }
 
-  // Ensure no duplicate mappings: if a field is matched twice, keep first
+  // Ensure no duplicate mappings: if a field is matched twice, keep first header
   const used = new Set<ImportField>()
   for (const header of headers) {
     const f = mapping[header]
@@ -228,26 +238,47 @@ export function normalizeAssetClass(value: string): string | null {
 // Futures root extraction
 export function extractFuturesRoot(symbol: string, instruments: { symbol: string; asset_class: string }[]): string {
   const s = symbol.trim().toUpperCase()
-  // Try to find root by checking if any instrument symbol is a prefix
-  // Handle patterns like "NQ 03-27", "ESH7", "MNQ 06-26"
-  // First try exact match
+  // Try exact match
   const exact = instruments.find((i) => i.symbol === s && i.asset_class === "futures")
   if (exact) return s
 
-  // Try extracting root: remove trailing digits/month codes
-  // Pattern: letters followed by optional space and digits/dashes
-  const rootMatch = s.match(/^([A-Z0-9]+?)[\s\-_]*\d/)
-  if (rootMatch) {
-    const candidate = rootMatch[1]
-    const found = instruments.find((i) => i.symbol === candidate && i.asset_class === "futures")
+  const futuresInsts = instruments.filter((i) => i.asset_class === "futures")
+
+  // Space-separated contract (e.g. "NQ 03-27", "MNQ 06-26")
+  if (s.includes(" ")) {
+    const first = s.split(/\s+/)[0]
+    const found = futuresInsts.find((i) => i.symbol === first)
+    if (found) return first
+  }
+
+  // Compact month code (e.g. "ESH7", "NQH24") -> root is letters before month code letter + digits
+  const monthCodeMatch = s.match(/^([A-Z]+)[FGHJKMNQUVXZ]\d{1,2}$/)
+  if (monthCodeMatch) {
+    const candidate = monthCodeMatch[1]
+    const found = futuresInsts.find((i) => i.symbol === candidate)
     if (found) return candidate
   }
 
-  // Try matching instrument symbols as prefix
-  const sorted = [...instruments].filter((i) => i.asset_class === "futures").sort((a, b) => b.symbol.length - a.symbol.length)
+  // Generic: letters followed by digits (e.g. "NQ1", "ESZ24")
+  const genericMatch = s.match(/^([A-Z]+)\d/)
+  if (genericMatch) {
+    const candidate = genericMatch[1]
+    const found = futuresInsts.find((i) => i.symbol === candidate)
+    if (found) return candidate
+  }
+
+  // Try extracting root by removing trailing digits/month codes (letters then optional space and digits/dashes)
+  const rootMatch = s.match(/^([A-Z0-9]+?)[\s\-_]*\d/)
+  if (rootMatch) {
+    const candidate = rootMatch[1]
+    const found = futuresInsts.find((i) => i.symbol === candidate)
+    if (found) return candidate
+  }
+
+  // Prefix matching (longest instrument first)
+  const sorted = [...futuresInsts].sort((a, b) => b.symbol.length - a.symbol.length)
   for (const inst of sorted) {
     if (s.startsWith(inst.symbol)) {
-      // Make sure the rest is digits/spaces/dashes
       const rest = s.slice(inst.symbol.length).trim()
       if (rest === "" || /^[\d\s\-_.]+$/.test(rest)) {
         return inst.symbol
@@ -392,6 +423,7 @@ export function processRow(
   existingHashes: Set<string>,
   fileSeenIds: Set<string>,
   fileSeenHashes: Set<string>,
+  defaultAssetClass?: string | null,
 ): RowResult {
   const rowIndex = 0 // will be set by caller
 
@@ -541,6 +573,13 @@ export function processRow(
     }
   }
 
+  // Fall back to default asset class for the file
+  if (!assetClass && defaultAssetClass) {
+    const normalized = normalizeAssetClass(defaultAssetClass)
+    if (normalized) assetClass = normalized
+    else if (["futures", "forex", "equities"].includes(defaultAssetClass)) assetClass = defaultAssetClass
+  }
+
   // Validate asset class
   if (!assetClass || !["futures", "forex", "equities"].includes(assetClass)) {
     return {
@@ -672,6 +711,18 @@ export function processRow(
     filePnl = parseNumber(mapped.file_pnl)
   }
 
+  // Validate with tradeSchema
+  const tradeSchemaResult = tradeSchema.safeParse(trade as Record<string, unknown>)
+  if (!tradeSchemaResult.success) {
+    const firstIssue = tradeSchemaResult.error.issues[0]
+    return {
+      rowIndex,
+      status: "Error",
+      reason: firstIssue.message,
+      field: firstIssue.path[0] as string | undefined,
+    }
+  }
+
   // Duplicate check
   let hash: string | null = null
   if (tradeId) {
@@ -696,9 +747,6 @@ export function processRow(
       }
     }
   }
-
-  // Validate with tradeSchema - skipped for import preview (validation handled separately)
-  // tradeSchema validation is done at the trade level, not here
 
   // P&L check
   let pnlDiffersFlag = false
@@ -758,6 +806,7 @@ export function processImport(
   accountCurrency: string,
   instruments: { id: string; asset_class: string; symbol: string; point_value: number; currency: string }[],
   existingTrades: { external_id: string | null }[] = [],
+  defaultAssetClass?: string | null,
 ): ImportResult {
   const parsed = parseCsvText(csvText)
 
@@ -795,6 +844,7 @@ export function processImport(
       existingHashes,
       fileSeenIds,
       fileSeenHashes,
+      defaultAssetClass,
     )
     result.rowIndex = i + 1 // 1-based for display
     rows.push(result)
