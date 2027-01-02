@@ -143,40 +143,24 @@ export function suggestMappings(headers: string[]): ColumnMapping {
   const mapping: ColumnMapping = {}
   const lower = headers.map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ""))
 
-  const fieldMatchers: Record<ImportField, string[]> = {
+  // Exact header names only: a partial match can silently map the wrong column.
+  const names: Record<ImportField, string[]> = {
     symbol: ["symbol", "ticker", "instrument", "contract", "market"],
     side: ["side", "action", "direction", "type", "buysell", "position", "marketposition"],
     size: ["size", "qty", "quantity", "contracts", "volume", "lots", "filledqty"],
-    entry_time: ["entrytime", "entrydate", "opentime", "opendate", "entry", "starttime", "opendatetime", "openedat", "opened"],
-    exit_time: ["exittime", "exitdate", "closetime", "closedate", "exit", "closedatetime", "closedat", "closed"],
-    entry_price: ["entryprice", "openprice", "entry", "price", "avgprice", "avgentryprice", "entryavgprice"],
+    entry_time: ["entrytime", "entrydate", "opentime", "openedat", "opendatetime"],
+    entry_price: ["entryprice", "openprice", "price", "avgentryprice", "entryavgprice"],
+    exit_time: ["exittime", "exitdate", "closetime", "closedat", "closedatetime"],
     exit_price: ["exitprice", "closeprice", "avgexitprice", "exitavgprice"],
     stop_price: ["stop", "stopprice", "stoploss", "sl"],
-    fees: ["fees", "commission", "costs", "cost"],
+    fees: ["fees", "feesusd", "commission", "commissioncurrency", "tradingfeeusd"],
     trade_id: ["tradeid", "id", "externalid", "orderid", "execid", "executionid", "deal"],
-    file_pnl: ["pnl", "profit", "profitloss", "netpnl", "realizedpnl", "pl", "grosspnl", "grosspnlnusd", "grosspnlusd"],
-    asset_class: ["assetclass", "asset", "class", "instrumenttype"],
+    file_pnl: ["pnl", "profit", "profitcurrency", "netpl", "netpnl", "grosspnl", "grosspnlusd", "realizedpnl", "realizedpnlusd"],
+    asset_class: ["assetclass", "instrumenttype"],
   }
 
   for (let i = 0; i < headers.length; i++) {
-    const h = lower[i]
-    let bestField: ImportField | null = null
-    let bestLen = -1
-
-    for (const field of IMPORT_FIELDS) {
-      const matchers = fieldMatchers[field]
-      if (!matchers) continue
-      for (const m of matchers) {
-        if (h === m || h.includes(m)) {
-          if (m.length > bestLen) {
-            bestLen = m.length
-            bestField = field
-          }
-        }
-      }
-    }
-
-    mapping[headers[i]] = bestField
+    mapping[headers[i]] = IMPORT_FIELDS.find((f) => names[f].includes(lower[i])) ?? null
   }
 
   // Ensure no duplicate mappings: if a field is matched twice, keep first header
@@ -342,8 +326,7 @@ export function parseTimeValue(value: string, timeZone: string | null, hasOffset
 
 // Check if a time string has an offset
 export function timeHasOffset(value: string): boolean {
-  const v = value.trim()
-  return v.includes("Z") || /[+-]\d{2}(:?\d{2})?$/.test(v) || /[+-]\d{2}:\d{2}$/.test(v)
+  return /\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)$/.test(value.trim())
 }
 
 // Need to import localToIso
@@ -599,6 +582,13 @@ export function processRow(
         reason: "Unknown instrument.",
       }
     }
+    if (inst.currency !== accountCurrency) {
+      return {
+        rowIndex,
+        status: "Unsupported",
+        reason: `Instrument is in ${inst.currency}; this account is in ${accountCurrency}.`,
+      }
+    }
   }
 
   // Parse times
@@ -737,7 +727,7 @@ export function processRow(
     }
   } else {
     hash = stableHash(trade)
-    if (existingHashes.has(hash) || fileSeenHashes.has(hash)) {
+    if (existingTradeIds.has(hash) || existingHashes.has(hash) || fileSeenHashes.has(hash)) {
       return {
         rowIndex,
         status: "Duplicate",

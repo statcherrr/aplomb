@@ -18,6 +18,7 @@ import {
   getMissingRequired,
   processImport,
   validateFile,
+  timeHasOffset,
   type ColumnMapping,
   type RowResult,
   type ImportSummary,
@@ -29,19 +30,7 @@ type Account = { id: string; name: string; currency: string }
 type Profile = { timezone: string }
 type Instrument = { id: string; asset_class: string; symbol: string; name: string; point_value: number; currency: string }
 
-const TIMEZONES = [
-  "UTC",
-  "America/New_York",
-  "America/Chicago",
-  "America/Denver",
-  "America/Los_Angeles",
-  "Europe/London",
-  "Europe/Berlin",
-  "Asia/Tokyo",
-  "Asia/Shanghai",
-  "Asia/Kolkata",
-  "Australia/Sydney",
-]
+const TIMEZONES = ["UTC", ...Intl.supportedValuesOf("timeZone").filter((z) => z !== "UTC")]
 
 export default function ImportPage() {
   const router = useRouter()
@@ -124,7 +113,10 @@ export default function ImportPage() {
   }, [loadData])
 
   const handleAccountChange = (val: string | null) => {
-    if (val) router.push(`?account=${val}`)
+    if (val) {
+      setPreview(null)
+      router.push(`?account=${val}`)
+    }
   }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -183,9 +175,10 @@ export default function ImportPage() {
       [column]: field === "" ? null : (field as ImportField),
     }))
     setMappingError(null)
+    setPreview(null)
   }
 
-  const handlePreview = () => {
+  const handlePreview = async () => {
     if (!csvText) {
       setFileError("Please select a file first.")
       return
@@ -210,7 +203,7 @@ export default function ImportPage() {
         const field = mapping[header]
         if (field === "entry_time" || field === "exit_time") {
           const val = row[header]
-          if (val && !timeHasOffsetImport(val)) {
+          if (val && !timeHasOffset(val)) {
             return true
           }
         }
@@ -224,6 +217,19 @@ export default function ImportPage() {
     }
     setTzError(null)
 
+    if (!selectedAccountId) return
+
+    // Read-only: IDs already saved in this account, for the duplicate check.
+    const { data: existing, error: existingError } = await createClient()
+      .from("trades")
+      .select("external_id")
+      .eq("account_id", selectedAccountId)
+      .not("external_id", "is", null)
+    if (existingError) {
+      setMappingError("Could not check for duplicates. Try again.")
+      return
+    }
+
     // Process import
     const result = processImport(
       csvText,
@@ -231,7 +237,7 @@ export default function ImportPage() {
       timeZone || null,
       selectedAccount?.currency ?? "USD",
       instruments,
-      [],
+      (existing as { external_id: string | null }[] | null) ?? [],
       defaultAssetClass || null,
     )
 
@@ -352,7 +358,7 @@ export default function ImportPage() {
             <CardTitle className="text-sm">Time zone</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
-            <Select value={timeZone} onValueChange={(v) => { if (v) setTimeZone(v) }}>
+            <Select value={timeZone} onValueChange={(v) => { if (v) { setTimeZone(v); setPreview(null) } }}>
               <SelectTrigger aria-label="Time zone">
                 <SelectValue placeholder="Select time zone" />
               </SelectTrigger>
@@ -378,7 +384,7 @@ export default function ImportPage() {
             <CardTitle className="text-sm">Default asset class (if not mapped)</CardTitle>
           </CardHeader>
           <CardContent>
-            <Select value={defaultAssetClass} onValueChange={(v) => { if (v) setDefaultAssetClass(v) }}>
+            <Select value={defaultAssetClass} onValueChange={(v) => { if (v) { setDefaultAssetClass(v); setPreview(null) } }}>
               <SelectTrigger aria-label="Default asset class">
                 <SelectValue placeholder="Select asset class" />
               </SelectTrigger>
@@ -395,7 +401,7 @@ export default function ImportPage() {
       {/* Preview button */}
       {headers.length > 0 && (
         <div className="flex gap-2">
-          <Button onClick={handlePreview}>Preview</Button>
+          <Button onClick={() => void handlePreview()}>Preview</Button>
         </div>
       )}
 
@@ -497,10 +503,4 @@ export default function ImportPage() {
       </footer>
     </section>
   )
-}
-
-// Helper to check if time has offset
-function timeHasOffsetImport(value: string): boolean {
-  const v = value.trim()
-  return v.includes("Z") || /[+-]\d{2}(:?\\d{2})?$/.test(v)
 }
